@@ -1,0 +1,251 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+
+  /* Light Theme — 100% solid, borderless tonal surface hierarchy */
+  --background: #ffffff;
+  --foreground: #1d1d1f;
+  --card: #ffffff;
+  --card-foreground: #1d1d1f;
+  --popover: #f2f2f7;
+  --popover-foreground: #1d1d1f;
+
+  --primary: #0071e3;
+  --primary-hover: #0062c4;
+  --primary-soft: #e6f1fc;
+  --primary-foreground: #ffffff;
+
+  --secondary: #e8e8ed;
+  --secondary-hover: #dcdce2;
+  --secondary-foreground: #1d1d1f;
+
+  --muted: #f5f5f7;
+  --muted-foreground: #636366;
+
+  --accent: #e0e0e6;
+  --accent-foreground: #1d1d1f;
+
+  --success: #1b7f37;
+  --success-soft: #e7f6ec;
+  --success-foreground: #ffffff;
+
+  --warning: #9a5204;
+  --warning-soft: #fff2d6;
+  --warning-foreground: #4a2800;
+
+  --info: #0066cc;
+  --info-soft: #e7f2ff;
+  --info-foreground: #ffffff;
+
+  --destructive: #c91d22;
+  --destructive-soft: #fce8e8;
+  --destructive-foreground: #ffffff;
+
+  --input: #f2f2f7;
+  --input-focus: #e6e6ec;
+  --ring: #0071e3;
+
+  --switch-off: #d1d1d6;
+  --tooltip-bg: #1d1d1f;
+  --tooltip-fg: #ffffff;
+  --shimmer-base: #f0f0f3;
+  --shimmer-highlight: #e3e3e8;
+
+  /* Strict 0px square architectural geometry */
+  --radius: 0px;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Dark Theme — 100% solid, borderless OLED Dark surface hierarchy */
+  --background: #000000;
+  --foreground: #f5f5f7;
+  --card: #141417;
+  --card-foreground: #f5f5f7;
+  --popover: #1c1c1f;
+  --popover-foreground: #f5f5f7;
+
+  --primary: #2997ff;
+  --primary-hover: #45a5ff;
+  --primary-soft: #0d253d;
+  --primary-foreground: #000000;
+
+  --secondary: #1f1f23;
+  --secondary-hover: #2c2c31;
+  --secondary-foreground: #f5f5f7;
+
+  --muted: #111113;
+  --muted-foreground: #98989d;
+
+  --accent: #27272c;
+  --accent-foreground: #f5f5f7;
+
+  --success: #30d158;
+  --success-soft: #0d2916;
+  --success-foreground: #000000;
+
+  --warning: #ff9f0a;
+  --warning-soft: #2e1f05;
+  --warning-foreground: #ffd180;
+
+  --info: #409cff;
+  --info-soft: #0d2238;
+  --info-foreground: #000000;
+
+  --destructive: #ff453a;
+  --destructive-soft: #331012;
+  --destructive-foreground: #ffffff;
+
+  --input: #161619;
+  --input-focus: #222226;
+  --ring: #2997ff;
+
+  --switch-off: #3a3a3c;
+  --tooltip-bg: #f5f5f7;
+  --tooltip-fg: #000000;
+  --shimmer-base: #161619;
+  --shimmer-highlight: #25252a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-foreground: var(--info-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-input: var(--input);
+  --color-input-focus: var(--input-focus);
+  --color-ring: var(--ring);
+  --color-switch-off: var(--switch-off);
+  --color-tooltip-bg: var(--tooltip-bg);
+  --color-tooltip-fg: var(--tooltip-fg);
+
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+
+  /* San Francisco (SF Pro) default typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.024em;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes apple-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-2.5px);
+  }
+  80% {
+    transform: translateX(2.5px);
+  }
+}
+
+@keyframes apple-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shake {
+  animation: apple-shake 0.32s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base) 20%,
+    var(--shimmer-highlight) 50%,
+    var(--shimmer-base) 80%
+  );
+  background-size: 200% 100%;
+  animation: apple-shimmer 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-shake,
+  .animate-shimmer {
+    animation: none;
+  }
+}

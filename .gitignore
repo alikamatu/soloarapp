@@ -1,0 +1,25 @@
+# Rust build artifacts
+/backend/target/
+/backend/storage/
+**/*.rs.bk
+
+# Next.js / Node
+/frontend/node_modules/
+/frontend/.next/
+/frontend/out/
+/frontend/next-env.d.ts
+/frontend/.vercel/
+*.tsbuildinfo
+
+# Environment files (keep .env.example committed)
+.env
+.env.*
+!.env.example
+
+# Local Nginx production config & TLS certificates
+/docker/nginx/prod.conf
+/docker/nginx/certs/
+/docker/nginx/certbot/
+
+# OS / Editor files
+.DS_Store
