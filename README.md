@@ -1,69 +1,120 @@
-# Verizon Auction Management Platform
+# WessBids
 
-Centralized platform for managing daily Verizon auction Excel workbooks, publishing verified inventory to authorized customers, collecting individual and bulk bids, providing deterministic statistical price warnings (no AI/ML), generating consolidated Excel workbooks, and retaining auction results and immutable audit logs.
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/brand/wessbids-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="frontend/public/brand/wessbids-logo-light.svg" />
+    <img alt="WessBids" src="frontend/public/brand/wessbids-logo-light.svg" height="44" />
+  </picture>
+</p>
 
-See [docs/ProjectOV.md](docs/ProjectOV.md) for the full system architecture, domain specifications, and open business decisions.
+**WessBids** is a wholesale auction and bidding platform built to manage daily Verizon auction workbooks end to end—from Excel/CSV intake and live spreadsheet editing, to authorized customer sheet bidding with deterministic statistical price protection, administrator bid aggregation with invisible margin deductions, customizable CSV/Excel exports, Verizon won-bid reconciliation, and an immutable forensic audit trail.
 
-## Architecture & Tech Stack
+---
 
-This project is structured as a **modular monolith** with a single Rust codebase (HTTP API + background worker binaries) and a single Next.js web application (Admin + Customer portals):
+## Key Capabilities
+
+| Domain | Capabilities |
+| --- | --- |
+| **Authentication & Users** | Cookie-based server-side sessions (`HttpOnly`), CSRF double-submit protection, Argon2id password hashing, customer self-registration with Resend email verification, password reset links, admin account lifecycle (create admin/customer, suspend/reactivate, session revocation), and `bootstrap-admin` CLI. |
+| **Auctions & Access Control** | Draft → Published → Closed → Archived lifecycle, daily auction batches, public vs. invite-only customer allowlists, live KPI dashboard, and interactive bid/revenue analytics. |
+| **Excel/CSV Import Workspace** | Drag-and-drop `.xlsx`/`.xls`/`.csv` upload with immutable original file retention, worksheet switching, in-browser spreadsheet editor (add/rename/remove columns, add/edit rows), auto-mapping (`Listing Id`, `Unit Offer Price`, OEM, Disposition, Description, Qty), saved mapping templates, duplicate detection, and format conversion. |
+| **Customer Excel-Grid Bidding** | File-by-file spreadsheet bidding interface mirroring uploaded Verizon sheets with editable `Unit Offer Price`, auto-saved drafts, optional offline filled-sheet upload, per-file or bulk submission, pre-close bid revisions with history, and downloadable customer bid files with username tracking. |
+| **Statistical Price Guard** | Deterministic (non-AI/ML) 3-tier historical pricing engine (`SKU + Grade` → `Description + Grade` → `Category + Grade`) using IQR fences, ±35% fallback bounds, and decimal-shift typo detection to flag mispriced bids inline before submission and highlight outliers for administrators. |
+| **Bid Aggregation & Invisible Deductions** | Real-time highest-bid aggregation per `Listing Id`, earliest-timestamp tie breaking with admin manual overrides, configurable auction-wide or per-file fixed dollar deductions (with Option A safety skip when bid ≤ deduction), and automatic add-back upon Verizon award reconciliation. |
+| **Exports & Winner Reconciliation** | Custom-named CSV/Excel exports (aggregated highest-bid workbook or individual customer sheets), column exclusion builder with persisted admin defaults, immutable `highest_bid_snapshots`, and Verizon Won-Bids uploader to match individual customer winners and populate `/customer/history`. |
+| **Immutable Audit Console** | PostgreSQL trigger-protected append-only `audit_logs` recording auth, security, admin mutations, imports, bid diffs, deductions, exports, and winner matching with search, category/severity filters, forensic detail drawer, and CSV/Excel export. |
+
+---
+
+## Tech Stack
 
 | Layer | Technology |
 | --- | --- |
-| Backend API & Worker | Rust, Axum 0.8, Tokio 1, Serde, Tower-HTTP 0.6 |
-| Database & Migrations | PostgreSQL 17, SQLx 0.8 (reversible migrations, `rust_decimal`, `pg_trgm`) |
-| API Docs | `utoipa` + vendored Swagger UI (`/swagger-ui`, `/api-docs/openapi.json`) |
-| Frontend | Next.js 16 (App Router, standalone build), React 19, TypeScript 5 |
-| UI & Validation | Tailwind CSS v4, shadcn/ui conventions, Lucide icons, Zod |
-| Deployment | Docker Compose, Nginx reverse proxy (auth rate limiting + TLS template) |
+| **Backend API & Workers** | Rust (2021 edition), Axum 0.8, Tokio 1, Serde, Tower / Tower-HTTP 0.6, `rust_decimal`, `argon2`, `calamine`, `rust_xlsxwriter`, `csv` |
+| **Database** | PostgreSQL 17, SQLx 0.8 (13 paired reversible `.up.sql` / `.down.sql` migrations, `pg_trgm`, `rust_decimal`) |
+| **API Documentation** | `utoipa` 5 + vendored Swagger UI (`/swagger-ui`, `/api-docs/openapi.json`) |
+| **Transactional Email** | Resend HTTP API (`POST /emails`) with zero-config development log fallback |
+| **Frontend** | Next.js 16 (App Router, standalone output), React 19, TypeScript 5, Tailwind CSS v4, Motion (`motion/react`), Lucide icons, Zod |
+| **Infrastructure** | Docker Compose, Nginx 1.27 reverse proxy (auth rate limiting + TLS production template) |
+
+---
+
+## Documentation Index
+
+| Document | Description |
+| --- | --- |
+| [docs/OVERVIEW.md](docs/OVERVIEW.md) | Product overview, user roles, end-to-end wholesale bidding workflow, and portal route map. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modular monolith architecture, middleware pipeline, database schema & migrations, statistical price guard, invisible deductions, and frontend design system. |
+| [docs/API.md](docs/API.md) | Complete REST API reference (`/api/v1`), auth/CSRF contract, JSON envelopes, and error codes. |
+| [docs/DEVELOPMENT_AND_DEPLOYMENT.md](docs/DEVELOPMENT_AND_DEPLOYMENT.md) | Local development setup, `bootstrap-admin`, environment variables, database commands, testing, production VPS deployment, and troubleshooting. |
+| [docs/ProjectOV.md](docs/ProjectOV.md) | Original system specification, domain model design notes, and architectural decision record. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution workflow, Rust & TypeScript standards, strict UI design-system rules, and PR verification checklist. |
+| [SECURITY.md](SECURITY.md) | Security architecture, threat mitigations, secret management, and vulnerability disclosure policy. |
+
+---
 
 ## Repository Structure
 
 ```text
 .
-├── backend/                  # Rust modular monolith (auction-backend + auction-worker)
-│   ├── Cargo.toml
+├── backend/                          # Rust modular monolith
+│   ├── Cargo.toml                    # Binaries: auction-backend, auction-worker, bootstrap-admin
 │   ├── Dockerfile
-│   ├── build.rs              # Triggers rebuilds when migrations change
+│   ├── build.rs                      # Triggers recompilation when SQL migrations change
 │   ├── .env.example
-│   ├── migrations/           # 6 reversible SQLx migrations (.up.sql / .down.sql)
+│   ├── migrations/                   # 13 paired reversible SQLx migrations (26 SQL files)
 │   ├── src/
-│   │   ├── main.rs           # HTTP API entry point (auction-backend)
-│   │   ├── bin/worker.rs     # Background worker entry point (auction-worker)
-│   │   ├── lib.rs            # Shared tracing & graceful shutdown
-│   │   ├── config/           # Typed environment settings & SQLx pool/migrator
-│   │   ├── api/              # Router, middleware, JSON extractors, response/error mapping, OpenAPI
-│   │   ├── modules/          # 12 domain modules (auth, users, auctions, inventory, bidding, pricing, imports, exports, results, notifications, audit, reports)
-│   │   ├── shared/           # ErrorCode, FieldError, AppError, ApiResponse, PaginatedResponse, Pagination
-│   │   └── workers/          # PostgreSQL-backed ImportWorker & ExportWorker foundations
-│   └── tests/                # Health, database/migration, and response/error integration tests
-├── frontend/                 # Next.js 16 Admin & Customer web application
+│   │   ├── main.rs                   # HTTP API entry point (auction-backend)
+│   │   ├── lib.rs                    # Shared tracing initialization & graceful shutdown
+│   │   ├── bin/
+│   │   │   ├── worker.rs             # Background job runner (auction-worker)
+│   │   │   └── bootstrap_admin.rs    # Idempotent admin account creator CLI
+│   │   ├── config/                   # Typed env settings, PostgreSQL pool & migrator
+│   │   ├── api/                      # Router, middleware, JSON extractors, errors, OpenAPI
+│   │   ├── modules/                  # Domain modules: auth, users, auctions, inventory,
+│   │   │                             #   imports, bidding, pricing, exports, results, audit,
+│   │   │                             #   notifications, reports
+│   │   ├── shared/                   # ErrorCode, AppError, ApiResponse, Pagination, EmailService
+│   │   └── workers/                  # PostgreSQL-backed ImportWorker & ExportWorker
+│   └── tests/                        # 9 integration & unit test suites
+├── frontend/                         # Next.js 16 Admin & Customer web application
 │   ├── app/
-│   │   ├── (auth)/           # /login, /reset-password
-│   │   ├── admin/            # 11 administrator portal routes
-│   │   └── customer/         # 8 customer portal routes
-│   ├── components/           # ui/, forms/, tables/, layout/
-│   ├── hooks/                # Session hook wired to /api/v1/auth/me
-│   ├── lib/                  # Cookie/CSRF API client, auth helpers, Zod schemas, utilities
-│   ├── types/                # Shared API & domain TypeScript contracts
-│   └── styles/               # Tailwind CSS v4 + shadcn/ui theme tokens
+│   │   ├── page.tsx                  # Minimal single-screen split landing & motion auth page
+│   │   ├── (auth)/                   # /login, /register, /reset-password, /verify-email
+│   │   ├── admin/                    # /dashboard, /auctions, /imports, /bids, /exports,
+│   │   │                             #   /results, /customers, /audit-logs, /settings
+│   │   ├── customer/                 # /dashboard, /auctions, /items, /bulk-bidding,
+│   │   │                             #   /my-bids, /history, /settings
+│   │   ├── design-system/            # Admin-only UI Component Library showcase
+│   │   ├── icon.svg / favicon.ico / apple-icon.png / manifest.ts
+│   ├── components/                   # admin/, auth/, brand/, forms/, home/, layout/,
+│   │                                 #   motion/, settings/, tables/, theme/, ui/
+│   ├── hooks/                        # use-session, use-field-validation, use-floating-position
+│   ├── lib/                          # Typed API clients, CSRF fetch wrapper, Zod schemas, sanitizers
+│   ├── public/brand/                 # WessBids SVG/PNG marks, horizontal lockups & OG banner
+│   ├── styles/                       # Tailwind CSS v4 + Light/Dark solid tonal tokens
+│   └── types/                        # Shared TypeScript API & domain contracts
 ├── docker/
-│   ├── nginx/                # default.conf (dev) & https.conf.example (production TLS)
-│   └── postgres/             # init-databases.sql (creates verizon_auction_test)
-├── docs/
-│   └── ProjectOV.md          # System architecture & technical recommendations
-├── docker-compose.yml        # Local full-stack orchestration
-├── docker-compose.prod.yml   # Single-VPS production override
-└── .env.example              # Root Docker Compose environment template
+│   ├── nginx/                        # default.conf (local) & https.conf.example (production TLS)
+│   └── postgres/                     # init-databases.sql (creates verizon_auction + _test)
+├── docs/                             # OVERVIEW.md, ARCHITECTURE.md, API.md, DEVELOPMENT_AND_DEPLOYMENT.md, ProjectOV.md
+├── CONTRIBUTING.md                   # Coding, UI design-system, and PR guidelines
+├── SECURITY.md                       # Security architecture & disclosure policy
+├── docker-compose.yml                # Local full-stack orchestration
+├── docker-compose.prod.yml           # Single-VPS production override
+└── .env.example                      # Root Docker Compose environment template
 ```
 
-## Prerequisites
-
-- **Docker & Docker Compose** (for PostgreSQL and/or full containerized stack)
-- **Rust toolchain** (`rustup`, stable Rust + `cargo`) and optional `sqlx-cli` (`cargo install sqlx-cli --no-default-features --features rustls,postgres`)
-- **Node.js 22+** and **pnpm 12+** (for local frontend development)
+---
 
 ## Quick Start
+
+### Prerequisites
+
+- **Docker & Docker Compose** (for PostgreSQL and/or full containerized deployment)
+- **Rust** (stable toolchain via `rustup`) and optional `sqlx-cli` (`cargo install sqlx-cli --no-default-features --features rustls,postgres`)
+- **Node.js 22+** and **pnpm 12+**
 
 ### Option 1: Full Stack with Docker Compose
 
@@ -72,95 +123,54 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Services available locally:
-
 - **Web App (via Nginx):** `http://localhost:8088`
 - **API Base (via Nginx):** `http://localhost:8088/api/v1`
 - **Swagger UI (dev):** `http://localhost:8088/swagger-ui`
 - **Health / Readiness:** `http://localhost:8088/health` and `http://localhost:8088/ready`
 
-### Option 2: Native Local Development (PostgreSQL in Docker)
+### Option 2: Native Local Development
 
-1. **Start PostgreSQL** (creates both `verizon_auction` and `verizon_auction_test` in UTC):
+1. **Start PostgreSQL:**
    ```bash
    docker compose up -d postgres
    ```
-
-2. **Configure and run the Rust backend:**
+2. **Configure, migrate, bootstrap an administrator, and start the Rust API:**
    ```bash
    cd backend
    cp .env.example .env
-   sqlx migrate run
+   DB_RUN_MIGRATIONS=true cargo run --bin bootstrap-admin -- \
+     --email admin@example.com \
+     --username admin \
+     --name "Platform Administrator" \
+     --password 'ChangeMe!Strong2026'
    cargo run --bin auction-backend
    ```
-   *(Optional: set `DB_RUN_MIGRATIONS=true` in `backend/.env` to apply migrations automatically on startup, and run `cargo run --bin auction-worker` in a second terminal for background job workers.)*
-
-3. **Configure and run the Next.js frontend:**
+   *(Optional: run `cargo run --bin auction-worker` in a separate terminal for background workers.)*
+3. **Configure and start the Next.js frontend:**
    ```bash
    cd frontend
    cp .env.example .env.local
    pnpm install
    pnpm dev
    ```
-   Frontend runs at `http://localhost:3000` targeting `http://127.0.0.1:8080/api/v1`.
+   Open `http://localhost:3000`. API calls under `/api/v1/*` proxy automatically to `http://127.0.0.1:8080/api/v1/*` via [frontend/next.config.ts](frontend/next.config.ts) to keep session and CSRF cookies strictly same-origin.
 
-## Database & Migrations
+---
 
-All schema changes are managed as paired reversible SQLx migrations in `backend/migrations/`:
-
-1. `20261220000001_extensions_and_helpers` — `pg_trgm`, `set_updated_at()`, immutable audit trigger
-2. `20261220000002_auth_and_users` — `roles` (seeded `admin`, `customer`), `users`, `user_sessions`, `password_reset_tokens`
-3. `20261220000003_auctions_imports_inventory` — `auctions`, `auction_batches`, `original_files`, `imports`, `auction_items`, `item_attributes`
-4. `20261220000004_bidding_and_pricing` — `bids`, `bid_items`, `bid_revisions`, `price_observations`, `price_profiles`
-5. `20261220000005_results_exports_notifications_audit` — `auction_results`, `exports`, `notifications`, `audit_logs`
-6. `20261220000006_access_import_errors_and_pricing_thresholds` — `auction_customer_access`, `import_column_mappings`, `import_row_errors`, `pricing_thresholds`
-
-Common SQLx commands (from `backend/`):
+## Verification Commands
 
 ```bash
-sqlx migrate run      # Apply pending migrations
-sqlx migrate info     # Inspect migration status
-sqlx migrate revert   # Roll back the last applied migration
-```
+# Backend unit & router integration tests
+cargo test --manifest-path backend/Cargo.toml
 
-## Shared API Contract
-
-All versioned endpoints live under `/api/v1` and use a consistent JSON envelope across backend and frontend:
-
-- **Single resource:** `{ "data": { ... } }`
-- **Paginated list:** `{ "data": [ ... ], "pagination": { "page", "per_page", "total", "total_pages" } }`
-- **Errors:** `{ "error": { "code", "message", "fields"?: [{ "field", "message", "code"? }], "details"?, "request_id"? } }`
-- **Correlation & security:** Every response includes `x-request-id`. Mutating requests from the browser send `credentials: "include"` and `X-CSRF-Token`.
-
-## Testing & Verification
-
-### Backend
-
-```bash
-cd backend
-cargo check
-cargo test
-
-# Run live PostgreSQL migration, rollback, trigger, and /ready integration test:
+# Backend live PostgreSQL integration tests (requires running postgres container)
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/verizon_auction_test \
-  cargo test --test database -- --ignored
+  cargo test --manifest-path backend/Cargo.toml -- --ignored
+
+# Frontend lint, typecheck & production build
+pnpm --dir frontend lint
+pnpm --dir frontend typecheck
+pnpm --dir frontend build
 ```
 
-### Frontend
-
-```bash
-cd frontend
-pnpm lint
-pnpm typecheck
-pnpm build
-```
-
-## Production VPS Deployment
-
-1. Prepare a production `.env` file (strong `POSTGRES_PASSWORD`, production `CORS_ALLOWED_ORIGINS`, S3 object storage credentials, and `SESSION_COOKIE_DOMAIN` if applicable).
-2. Create `docker/nginx/prod.conf` from `docker/nginx/https.conf.example`, configure your `server_name`, and place TLS certificates in `docker/nginx/certs/`.
-3. Launch with the production Compose override (exposes only Nginx on ports `80` and `443`, enforces `APP_ENV=production`, `LOG_JSON=true`, `SESSION_COOKIE_SECURE=true`, and disables Swagger UI):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-```
+See [docs/DEVELOPMENT_AND_DEPLOYMENT.md](docs/DEVELOPMENT_AND_DEPLOYMENT.md) for production VPS deployment, TLS setup, Resend configuration, and troubleshooting.

@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 
 export default function CustomerSettingsPage() {
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="Account Settings"
         description="Manage appearance preferences, profile details, and password security."

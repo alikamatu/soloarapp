@@ -574,21 +574,35 @@ pub fn suggest_column_mapping(headers: &[String]) -> ColumnMapping {
         None
     };
 
+    // 1. Listing Id is the authoritative unique Verizon lot identifier.
+    //    Never auto-map SKU as source_item_id because SKUs repeat across Dispositions/lots.
     mapping.source_item_id = find_match(&[
+        "listing_id",
+        "listingid",
         "source_item_id",
         "item_id",
         "itemid",
         "lot_id",
         "lot_number",
         "lot",
-        "sku",
         "asset_id",
-        "part_number",
         "serial",
         "imei",
         "esn",
         "id",
     ]);
+
+    // 2. Claim the customer-editable offer price column BEFORE reference_price so blank
+    //    Verizon `Unit Offer Price` columns are never treated as reference/reserve prices.
+    mapping.offer_price_column = find_match(&[
+        "unit_offer_price",
+        "offer_price",
+        "unit_bid_price",
+        "bid_price",
+        "unit_bid",
+        "offer",
+    ]);
+
     mapping.model = find_match(&[
         "model",
         "device_model",
@@ -600,6 +614,9 @@ pub fn suggest_column_mapping(headers: &[String]) -> ColumnMapping {
         "manufacturer_model",
     ]);
     mapping.category = find_match(&[
+        "oem",
+        "manufacturer",
+        "brand",
         "category",
         "device_type",
         "product_category",
@@ -607,7 +624,13 @@ pub fn suggest_column_mapping(headers: &[String]) -> ColumnMapping {
         "type",
         "class",
     ]);
-    mapping.grade = find_match(&["grade", "cosmetic_grade", "device_grade", "tier"]);
+    mapping.grade = find_match(&[
+        "disposition",
+        "grade",
+        "cosmetic_grade",
+        "device_grade",
+        "tier",
+    ]);
     mapping.condition = find_match(&[
         "condition",
         "functional_condition",
@@ -630,7 +653,6 @@ pub fn suggest_column_mapping(headers: &[String]) -> ColumnMapping {
         "ref_price",
         "reserve_price",
         "unit_price",
-        "price",
         "msrp",
         "list_price",
         "cost",

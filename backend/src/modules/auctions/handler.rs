@@ -7,6 +7,9 @@ use crate::api::AppState;
 use crate::modules::auth::{AuthenticatedUser, ClientContext, RequireAdmin};
 use crate::shared::{ApiResponse, AppResult, PaginatedResponse};
 
+use super::analytics::{
+    self, AdminDashboardAnalyticsResponse, DashboardAnalyticsQuery,
+};
 use super::dto::{
     AuctionAccessControlResponse, AuctionBatchResponse, AuctionDashboardSummaryResponse,
     AuctionDetailResponse, AuctionLifecycleOutcomeResponse, AuctionResponse, CreateAuctionRequest,
@@ -51,6 +54,27 @@ pub async fn dashboard_summary(
 ) -> AppResult<ApiResponse<AuctionDashboardSummaryResponse>> {
     let summary = service::get_dashboard_summary(&state).await?;
     Ok(ok(summary))
+}
+
+/// Executive operational, financial, margin, coverage, and demand analytics (admin only).
+#[utoipa::path(
+    get,
+    path = "/api/v1/auctions/analytics",
+    tag = "auctions",
+    params(DashboardAnalyticsQuery),
+    responses(
+        (status = 200, description = "Administrator dashboard analytics", body = AdminDashboardAnalyticsResponse),
+        (status = 401, description = "Not authenticated", body = crate::shared::ErrorResponse),
+        (status = 403, description = "Administrator privileges required", body = crate::shared::ErrorResponse)
+    )
+)]
+pub async fn dashboard_analytics(
+    State(state): State<AppState>,
+    RequireAdmin(_admin): RequireAdmin,
+    ApiQuery(query): ApiQuery<DashboardAnalyticsQuery>,
+) -> AppResult<ApiResponse<AdminDashboardAnalyticsResponse>> {
+    let data = analytics::get_admin_dashboard_analytics(&state, query).await?;
+    Ok(ok(data))
 }
 
 /// Create a new draft auction event (admin only).

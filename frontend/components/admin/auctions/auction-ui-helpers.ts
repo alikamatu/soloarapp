@@ -1,3 +1,4 @@
+import { formatAuditActionTitle } from "@/components/admin/audit/audit-helpers";
 import type {
   AuctionAccessScope,
   AuctionStatus,
@@ -244,35 +245,5 @@ export function parseYmdToDate(ymd: string | null): Date | undefined {
 }
 
 export function formatAuditActionLabel(action: string): string {
-  const labels: Record<string, string> = {
-    "auction.created": "Created auction",
-    "auction.updated": "Updated auction",
-    "auction.deleted": "Deleted draft auction",
-    "auction.published": "Published auction",
-    "auction.closed": "Closed auction",
-    "auction.archived": "Archived auction",
-    "auction.access_updated": "Updated auction access",
-    "batch.created": "Created daily batch",
-    "batch.updated": "Updated batch",
-    "batch.deleted": "Deleted draft batch",
-    "batch.published": "Published batch",
-    "batch.closed": "Closed batch",
-    "import.uploaded": "Uploaded spreadsheet",
-    "import.edited": "Edited working spreadsheet",
-    "import.mapping_updated": "Updated column mapping",
-    "import.reset": "Reset spreadsheet to original",
-    "import.confirmed": "Confirmed & persisted inventory",
-    "import.exported": "Converted & exported spreadsheet",
-    "import.deleted": "Deleted draft import",
-    "inventory.item_updated": "Updated inventory item",
-    "user.created": "Created user account",
-    "user.updated": "Updated user account",
-    "user.status_updated": "Updated account status",
-    "user.bulk_status_updated": "Bulk updated account statuses",
-    "user.password_reset_sent": "Sent password reset email",
-    "auth.login_succeeded": "Signed in",
-    "auth.customer_registered": "Customer registered",
-    "auth.email_verified": "Verified customer email",
-  };
-  return labels[action] ?? action.replace(/[._]/g, " ");
+  return formatAuditActionTitle(action);
 }

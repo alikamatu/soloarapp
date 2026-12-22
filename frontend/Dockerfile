@@ -17,7 +17,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 ARG NEXT_PUBLIC_API_BASE_URL=/api/v1
-ARG NEXT_PUBLIC_APP_NAME="Verizon Auction Management Platform"
+ARG NEXT_PUBLIC_APP_NAME="WessBids"
 
 ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
     NEXT_PUBLIC_APP_NAME=${NEXT_PUBLIC_APP_NAME} \

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -15,6 +16,7 @@ import {
   APPLE_EASE,
   APPLE_SNAPPY_SPRING,
 } from "@/components/motion/motion-primitives";
+import { useFloatingPosition } from "@/hooks/use-floating-position";
 import { cn } from "@/lib/utils";
 import type { ValidationState } from "@/lib/validation";
 
@@ -60,7 +62,25 @@ export function Select({
   const [open, setOpen] = React.useState(false);
   const [activeIndex, setActiveIndex] = React.useState(0);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLUListElement>(null);
   const listId = React.useId();
+
+  const closeMenu = React.useCallback(() => {
+    setOpen(false);
+  }, []);
+
+  const { position, updatePosition } = useFloatingPosition(
+    open,
+    containerRef,
+    listRef,
+    {
+      align: "left",
+      matchTriggerWidth: true,
+      offset: 4,
+      preferredMaxHeight: 264,
+    },
+    closeMenu,
+  );
 
   const selected = React.useMemo(
     () => options.find((opt) => opt.value === value),
@@ -70,15 +90,24 @@ export function Select({
   React.useEffect(() => {
     if (!open) return;
     function handleOutside(event: MouseEvent) {
+      const target = event.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        containerRef.current?.contains(target) ||
+        listRef.current?.contains(target)
       ) {
-        setOpen(false);
+        return;
       }
+      setOpen(false);
+    }
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
     }
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, [open]);
 
   function openMenu() {
@@ -88,6 +117,7 @@ export function Select({
     );
     const firstEnabled = options.findIndex((o) => !o.disabled);
     setActiveIndex(selectedIdx >= 0 ? selectedIdx : Math.max(firstEnabled, 0));
+    updatePosition();
     setOpen(true);
   }
 
@@ -130,6 +160,8 @@ export function Select({
       }
     }
   }
+
+  const isTop = position?.placement === "top";
 
   return (
     <div ref={containerRef} className={cn("relative w-full", className)}>
@@ -200,61 +232,74 @@ export function Select({
         </span>
       </motion.button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.ul
-            id={listId}
-            role="listbox"
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16, ease: APPLE_EASE }}
-            className="absolute z-40 mt-1 max-h-64 w-full overflow-y-auto rounded-none bg-popover p-1 text-popover-foreground"
-          >
-            {options.map((option, idx) => {
-              const isSelected = option.value === value;
-              const isHighlighted = idx === activeIndex;
-              return (
-                <li
-                  key={option.value}
-                  role="option"
-                  aria-selected={isSelected}
-                  aria-disabled={option.disabled}
-                  onMouseEnter={() => {
-                    if (!option.disabled) setActiveIndex(idx);
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {open && position ? (
+                <motion.ul
+                  ref={listRef}
+                  id={listId}
+                  role="listbox"
+                  initial={{ opacity: 0, y: isTop ? 6 : -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: isTop ? 4 : -4 }}
+                  transition={{ duration: 0.16, ease: APPLE_EASE }}
+                  style={{
+                    position: "fixed",
+                    top: position.top,
+                    left: position.left,
+                    width: position.width,
+                    maxHeight: position.maxHeight,
                   }}
-                  onClick={() => {
-                    if (option.disabled) return;
-                    onValueChange(option.value);
-                    setOpen(false);
-                  }}
-                  className={cn(
-                    "flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-none px-3 py-2 text-sm transition-colors sm:min-h-[36px]",
-                    isHighlighted &&
-                      !option.disabled &&
-                      "bg-primary-soft text-foreground",
-                    isSelected && "font-medium text-primary",
-                    option.disabled &&
-                      "cursor-not-allowed text-muted-foreground",
-                  )}
+                  className="z-[80] overflow-y-auto rounded-none bg-secondary p-1 text-popover-foreground"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate">{option.label}</p>
-                    {option.description ? (
-                      <p className="truncate text-xs font-normal text-muted-foreground">
-                        {option.description}
-                      </p>
-                    ) : null}
-                  </div>
-                  {isSelected ? (
-                    <Check className="h-4 w-4 shrink-0 text-primary" />
-                  ) : null}
-                </li>
-              );
-            })}
-          </motion.ul>
-        ) : null}
-      </AnimatePresence>
+                  {options.map((option, idx) => {
+                    const isSelected = option.value === value;
+                    const isHighlighted = idx === activeIndex;
+                    return (
+                      <li
+                        key={option.value}
+                        role="option"
+                        aria-selected={isSelected}
+                        aria-disabled={option.disabled}
+                        onMouseEnter={() => {
+                          if (!option.disabled) setActiveIndex(idx);
+                        }}
+                        onClick={() => {
+                          if (option.disabled) return;
+                          onValueChange(option.value);
+                          setOpen(false);
+                        }}
+                        className={cn(
+                          "flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-none bg-popover px-3 py-2 text-sm transition-colors sm:min-h-[36px]",
+                          isHighlighted &&
+                            !option.disabled &&
+                            "bg-primary-soft text-foreground",
+                          isSelected && "font-medium text-primary",
+                          option.disabled &&
+                            "cursor-not-allowed text-muted-foreground",
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate">{option.label}</p>
+                          {option.description ? (
+                            <p className="truncate text-xs font-normal text-muted-foreground">
+                              {option.description}
+                            </p>
+                          ) : null}
+                        </div>
+                        {isSelected ? (
+                          <Check className="h-4 w-4 shrink-0 text-primary" />
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </motion.ul>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

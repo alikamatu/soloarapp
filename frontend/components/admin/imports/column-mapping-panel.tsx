@@ -37,34 +37,29 @@ const CANONICAL_FIELDS: {
 }[] = [
   {
     key: "source_item_id",
-    label: "Item ID / Lot / SKU",
+    label: "Listing Id (Primary Key)",
     required: true,
-    hint: "Unique source identifier used for duplicate detection & Verizon export matching.",
+    hint: "Unique Verizon Listing Id used for bidding, duplicate detection, and won-bid matching.",
   },
   {
-    key: "model",
-    label: "Model / Product Name",
-    hint: "Device or asset model name searchable by customers.",
+    key: "offer_price_column",
+    label: "Unit Offer Price (Editable Bid Column)",
+    hint: "The ONLY column customers edit when submitting offers (defaults to Unit Offer Price).",
   },
   {
     key: "category",
-    label: "Category",
-    hint: "Filterable product category (e.g., Smartphone, Tablet, Accessory).",
+    label: "OEM / Category",
+    hint: "Manufacturer or product category (e.g., APPLE, SAMSUNG, GOOGLE).",
   },
   {
     key: "grade",
-    label: "Grade",
-    hint: "Cosmetic or tier grade (e.g., A, B, C).",
-  },
-  {
-    key: "condition",
-    label: "Condition",
-    hint: "Functional or inspection condition label.",
+    label: "Disposition / Grade",
+    hint: "Verizon disposition or tier grade (e.g., DNA, DNB, DNC, DND, DNE).",
   },
   {
     key: "description",
     label: "Description / Specs",
-    hint: "Additional item description or notes.",
+    hint: "Device description shown in customer bid sheets.",
   },
   {
     key: "quantity",
@@ -72,9 +67,19 @@ const CANONICAL_FIELDS: {
     hint: "Whole number greater than 0 (defaults to 1 if unmapped or blank).",
   },
   {
+    key: "model",
+    label: "Model / Product Name",
+    hint: "Optional separate model name column (leave unmapped to preserve SKU as attribute).",
+  },
+  {
+    key: "condition",
+    label: "Condition",
+    hint: "Optional functional or inspection condition label.",
+  },
+  {
     key: "reference_price",
-    label: "Reference Price (USD)",
-    hint: "Optional non-negative price reference (supports $ and commas).",
+    label: "Reference / Floor Price (USD)",
+    hint: "Optional reference price — do NOT map Unit Offer Price here.",
   },
 ];
 

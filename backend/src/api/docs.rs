@@ -1,6 +1,10 @@
 use utoipa::OpenApi;
 
 use crate::api::health::{self, HealthResponse, ReadinessResponse};
+use crate::modules::auctions::analytics::{
+    AdminDashboardAnalyticsResponse, AnalyticsOverviewKpis, AuctionPerformanceRowDto,
+    DailyBidActivityPoint, InventoryDemandBreakdownDto, TopCustomerPerformanceDto,
+};
 use crate::modules::auctions::dto::{
     AuctionAccessControlResponse, AuctionBatchResponse, AuctionCustomerAccessResponse,
     AuctionDashboardStats, AuctionDashboardSummaryResponse, AuctionDetailResponse,
@@ -10,12 +14,34 @@ use crate::modules::auctions::dto::{
 use crate::modules::auctions::{
     handler as auctions_handler, AuctionAccessScope, AuctionStatus, BatchStatus,
 };
+use crate::modules::audit::dto::{
+    AuditCategoryCountResponse, AuditLogDetailResponse, AuditLogResponse, AuditSummaryResponse,
+};
+use crate::modules::audit::{handler as audit_handler, AuditCategory, AuditSeverity};
 use crate::modules::auth::dto::{
     ChangePasswordRequest, ForgotPasswordRequest, LoginRequest, RegisterRequest, RegisterResponse,
     ResendVerificationRequest, ResetPasswordRequest, SessionUserResponse, UpdateProfileRequest,
     UserSessionResponse, VerifyEmailRequest, VerifyResetTokenRequest, VerifyResetTokenResponse,
 };
 use crate::modules::auth::{handler as auth_handler, UserRole, UserStatus};
+use crate::modules::bidding::dto::{
+    AdminAggregatedBidResponse, AdminAuctionBidOverviewResponse, AdminBidSheetSummaryResponse,
+    AdminCustomerSheetPreviewRow, AuctionBidSheetsResponse, AuctionDeductionsResponse,
+    BidRevisionResponse, BidSheetGridRowResponse, BidSubmissionResponse, CompetingBidResponse,
+    CustomerBidSheetResponse, CustomerSubmittedFileResponse, DraftEntryInput,
+    FileDeductionInput, FileDeductionResponse, ImportCustomerPricesResponse, ImportedPriceIssue,
+    MyBidItemResponse, SaveDraftsRequest, SaveDraftsResponse, SubmitBulkBidsRequest,
+    SubmitOfferInput, SubmitSheetBidsRequest, SubmittedFileSummary, TieOverrideRequest,
+    UpdateAuctionDeductionsRequest,
+};
+use crate::modules::bidding::{handler as bidding_handler, BidItemStatus, BidSubmissionType};
+use crate::modules::exports::dto::{
+    AvailableExportColumnsResponse, CreateExportRequest, ExportColumnDescriptor, ExportResponse,
+    ExportSettingsResponse, HighestBidSnapshotResponse, UpdateExportSettingsRequest,
+};
+use crate::modules::exports::{
+    handler as exports_handler, ExportFileFormat, ExportStatus, ExportType,
+};
 use crate::modules::imports::dto::{
     AddColumnRequest, AddRowRequest, ColumnMappingTemplateResponse, ConfirmImportRequest,
     ConfirmImportResponse, CreateColumnMappingTemplateRequest, ImportGridRowResponse,
@@ -30,6 +56,24 @@ use crate::modules::inventory::dto::{
     InventoryItemResponse, UpdateInventoryItemRequest,
 };
 use crate::modules::inventory::{handler as inventory_handler, ItemAvailabilityStatus};
+use crate::modules::pricing::dto::{
+    ExcludeObservationRequest, PriceObservationResponse, PriceProfileResponse,
+    PriceRangeSummaryDto, PriceValidationItemResponse, PricingThresholdResponse,
+    RecalculateProfilesResponse, UpdatePricingThresholdRequest, ValidatePriceEntryInput,
+    ValidatePricesRequest, ValidatePricesResponse,
+};
+use crate::modules::pricing::{
+    handler as pricing_handler, MatchTier, ObservationType, PriceWarningSeverity,
+};
+use crate::modules::results::dto::{
+    AuctionResultResponse, CustomerWinnerSummaryResponse, MatchVerizonWonResponse,
+    MatchedWonRowSummary, UnmatchedWonRow,
+};
+use crate::modules::results::history::{
+    CustomerAuctionHistoryDto, CustomerBidOutcome, CustomerHistoryItemDto,
+    CustomerHistoryResponse, CustomerHistorySummaryDto,
+};
+use crate::modules::results::{handler as results_handler, OutcomeStatus};
 use crate::modules::users::dto::{
     AdminActionEmailResponse, AdminSendPasswordResetRequest, BulkStatusUpdateRequest,
     BulkStatusUpdateResponse, CreateUserRequest, RevokeSessionsResponse, UpdateUserRequest,
@@ -43,9 +87,9 @@ use crate::shared::{
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Verizon Auction Management Platform API",
+        title = "WessBids API",
         version = "0.1.0",
-        description = "Versioned REST API for managing Verizon auction spreadsheets, inventory, customer bids, historical price validation, consolidated exports, results, and audit records."
+        description = "Versioned REST API for WessBids — managing wholesale Verizon auction spreadsheets, inventory, customer bids, historical price validation, consolidated exports, results, and audit records."
     ),
     paths(
         health::health_check,
@@ -78,6 +122,7 @@ use crate::shared::{
         users_handler::list_user_activity,
         auctions_handler::list_auctions,
         auctions_handler::dashboard_summary,
+        auctions_handler::dashboard_analytics,
         auctions_handler::create_auction,
         auctions_handler::get_auction,
         auctions_handler::update_auction,
@@ -120,6 +165,53 @@ use crate::shared::{
         inventory_handler::get_inventory_facets,
         inventory_handler::get_item,
         inventory_handler::update_item,
+        bidding_handler::list_auction_bid_sheets,
+        bidding_handler::list_bid_sheet_rows,
+        bidding_handler::save_sheet_drafts,
+        bidding_handler::import_customer_prices,
+        bidding_handler::submit_sheet_bids,
+        bidding_handler::submit_bulk_bids,
+        bidding_handler::withdraw_bid_item,
+        bidding_handler::list_my_submitted_files,
+        bidding_handler::download_my_bid_file,
+        bidding_handler::list_my_bids,
+        bidding_handler::list_bid_item_revisions,
+        bidding_handler::get_admin_auction_bid_overview,
+        bidding_handler::get_auction_deductions,
+        bidding_handler::update_auction_deductions,
+        bidding_handler::clear_auction_deductions,
+        bidding_handler::list_admin_aggregated_bids,
+        bidding_handler::preview_admin_customer_sheet,
+        bidding_handler::download_admin_customer_sheet,
+        bidding_handler::list_competing_bids,
+        bidding_handler::set_tie_override,
+        exports_handler::get_export_settings,
+        exports_handler::update_export_settings,
+        exports_handler::list_available_columns,
+        exports_handler::create_export,
+        exports_handler::list_exports,
+        exports_handler::get_export,
+        exports_handler::download_export,
+        exports_handler::list_export_snapshots,
+        exports_handler::download_export_snapshots,
+        results_handler::match_verizon_won_bids,
+        results_handler::list_results,
+        results_handler::get_my_history,
+        results_handler::download_my_history,
+        results_handler::list_auction_winners,
+        results_handler::download_auction_winners,
+        pricing_handler::validate_prices,
+        pricing_handler::get_item_price_reference,
+        pricing_handler::get_thresholds,
+        pricing_handler::update_thresholds,
+        pricing_handler::list_profiles,
+        pricing_handler::recalculate_profiles,
+        pricing_handler::list_profile_observations,
+        pricing_handler::exclude_observation,
+        audit_handler::list_audit_logs,
+        audit_handler::get_audit_summary,
+        audit_handler::export_audit_logs,
+        audit_handler::get_audit_log_detail,
     ),
     components(
         schemas(
@@ -167,6 +259,12 @@ use crate::shared::{
             AuctionAccessControlResponse,
             AuctionDashboardStats,
             AuctionDashboardSummaryResponse,
+            AnalyticsOverviewKpis,
+            DailyBidActivityPoint,
+            AuctionPerformanceRowDto,
+            TopCustomerPerformanceDto,
+            InventoryDemandBreakdownDto,
+            AdminDashboardAnalyticsResponse,
             AuctionLifecycleOutcomeResponse,
             CreateAuctionRequest,
             UpdateAuctionRequest,
@@ -198,6 +296,75 @@ use crate::shared::{
             InventoryBatchFacet,
             InventoryFacetsResponse,
             UpdateInventoryItemRequest,
+            BidItemStatus,
+            BidSubmissionType,
+            CustomerBidSheetResponse,
+            AuctionBidSheetsResponse,
+            BidSheetGridRowResponse,
+            DraftEntryInput,
+            SaveDraftsRequest,
+            SaveDraftsResponse,
+            ImportedPriceIssue,
+            ImportCustomerPricesResponse,
+            SubmitOfferInput,
+            SubmitSheetBidsRequest,
+            SubmitBulkBidsRequest,
+            SubmittedFileSummary,
+            BidSubmissionResponse,
+            CustomerSubmittedFileResponse,
+            MyBidItemResponse,
+            BidRevisionResponse,
+            AdminBidSheetSummaryResponse,
+            AdminAuctionBidOverviewResponse,
+            AdminAggregatedBidResponse,
+            CompetingBidResponse,
+            TieOverrideRequest,
+            AdminCustomerSheetPreviewRow,
+            FileDeductionInput,
+            UpdateAuctionDeductionsRequest,
+            FileDeductionResponse,
+            AuctionDeductionsResponse,
+            ExportType,
+            ExportFileFormat,
+            ExportStatus,
+            ExportSettingsResponse,
+            UpdateExportSettingsRequest,
+            ExportColumnDescriptor,
+            AvailableExportColumnsResponse,
+            CreateExportRequest,
+            ExportResponse,
+            HighestBidSnapshotResponse,
+            OutcomeStatus,
+            MatchedWonRowSummary,
+            UnmatchedWonRow,
+            CustomerWinnerSummaryResponse,
+            MatchVerizonWonResponse,
+            AuctionResultResponse,
+            CustomerBidOutcome,
+            CustomerHistorySummaryDto,
+            CustomerAuctionHistoryDto,
+            CustomerHistoryItemDto,
+            CustomerHistoryResponse,
+            MatchTier,
+            ObservationType,
+            PriceWarningSeverity,
+            ValidatePriceEntryInput,
+            ValidatePricesRequest,
+            PriceRangeSummaryDto,
+            PriceValidationItemResponse,
+            ValidatePricesResponse,
+            PricingThresholdResponse,
+            UpdatePricingThresholdRequest,
+            PriceProfileResponse,
+            RecalculateProfilesResponse,
+            PriceObservationResponse,
+            ExcludeObservationRequest,
+            AuditSeverity,
+            AuditCategory,
+            AuditLogResponse,
+            AuditCategoryCountResponse,
+            AuditSummaryResponse,
+            AuditLogDetailResponse,
         )
     ),
     tags(

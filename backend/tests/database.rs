@@ -71,7 +71,7 @@ fn embedded_migrator_has_matched_reversible_migrations() {
         .count();
 
     assert_eq!(simple_count, 0, "all migrations should be reversible");
-    assert_eq!(up_versions.len(), 8);
+    assert_eq!(up_versions.len(), 13);
     assert!(up_versions.windows(2).all(|w| w[0] < w[1]));
 
     up_versions.sort_unstable();

@@ -1,6 +1,7 @@
 //! Auctions module: auction lifecycle, daily batches, publication controls,
 //! closing, archiving, and administrator dashboard summary.
 
+pub mod analytics;
 pub mod dto;
 pub mod handler;
 pub mod model;

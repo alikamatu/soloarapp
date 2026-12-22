@@ -102,7 +102,7 @@ function AdminImportsContent() {
     React.useState(initialAuctionId);
   const [batches, setBatches] = React.useState<AuctionBatchRecord[]>([]);
   const [selectedBatchId, setSelectedBatchId] = React.useState("");
-  const [uploadFile, setUploadFile] = React.useState<File | null>(null);
+  const [uploadFiles, setUploadFiles] = React.useState<File[]>([]);
   const [uploadError, setUploadError] = React.useState<unknown>(null);
   const [isUploading, setIsUploading] = React.useState(false);
 
@@ -264,32 +264,49 @@ function AdminImportsContent() {
     event.preventDefault();
     setUploadError(null);
 
-    if (!selectedBatchId || !uploadFile) {
+    if (!selectedBatchId || uploadFiles.length === 0) {
       toast({
         variant: "destructive",
-        title: "Select batch and file",
+        title: "Select batch and spreadsheet file(s)",
         description:
-          "Choose a target auction batch and an Excel (.xlsx, .xls) or CSV (.csv) spreadsheet.",
+          "Choose a target auction batch and one or more Verizon Excel (.xlsx, .xls) or CSV (.csv) files.",
       });
       return;
     }
 
     setIsUploading(true);
     try {
-      const res = await importsApi.upload({
-        auction_batch_id: selectedBatchId,
-        file: uploadFile,
-      });
-      setUploadFile(null);
-      setActiveImport(res.data);
-      setStudioTab("editor");
-      setEditorFilterKey((prev) => ({ filter: "all", nonce: prev.nonce + 1 }));
+      const uploaded: ImportRecord[] = [];
+      for (const candidate of uploadFiles) {
+        const res = await importsApi.upload({
+          auction_batch_id: selectedBatchId,
+          file: candidate,
+        });
+        uploaded.push(res.data);
+      }
+
+      setUploadFiles([]);
       setReloadTick((t) => t + 1);
-      toast({
-        variant: "success",
-        title: "Spreadsheet uploaded & parsed",
-        description: `${res.data.total_rows} active rows (${res.data.valid_rows} valid, ${res.data.error_rows} errors). Original file retained unmodified.`,
-      });
+
+      if (uploaded.length === 1) {
+        const first = uploaded[0];
+        setActiveImport(first);
+        setStudioTab("editor");
+        setEditorFilterKey((prev) => ({ filter: "all", nonce: prev.nonce + 1 }));
+        toast({
+          variant: "success",
+          title: "Spreadsheet uploaded & parsed",
+          description: `${first.original_filename}: ${first.total_rows} active rows (${first.valid_rows} valid, ${first.error_rows} errors).`,
+        });
+      } else {
+        const totalRows = uploaded.reduce((acc, item) => acc + item.total_rows, 0);
+        const totalErrors = uploaded.reduce((acc, item) => acc + item.error_rows, 0);
+        toast({
+          variant: "success",
+          title: `Uploaded ${uploaded.length} Verizon bid sheets`,
+          description: `${totalRows.toLocaleString()} total rows parsed (${totalErrors} error(s)). Open any sheet below to review or confirm.`,
+        });
+      }
     } catch (err) {
       setUploadError(err);
     } finally {
@@ -877,9 +894,10 @@ function AdminImportsContent() {
 
         <FileDropzone
           id="import-file-dropzone"
-          file={uploadFile}
-          onFileChange={(file) => {
-            setUploadFile(file);
+          multiple
+          files={uploadFiles}
+          onFilesChange={(files) => {
+            setUploadFiles(files);
             setUploadError(null);
           }}
           disabled={isUploading}
@@ -889,11 +907,17 @@ function AdminImportsContent() {
           <Button
             type="submit"
             isLoading={isUploading}
-            loadingText="Parsing spreadsheet…"
-            disabled={!selectedBatchId || !uploadFile}
+            loadingText={
+              uploadFiles.length > 1
+                ? `Uploading ${uploadFiles.length} sheets…`
+                : "Parsing spreadsheet…"
+            }
+            disabled={!selectedBatchId || uploadFiles.length === 0}
             leftIcon={<Upload className="h-4 w-4" />}
           >
-            Upload &amp; Open Spreadsheet Editor
+            {uploadFiles.length > 1
+              ? `Upload ${uploadFiles.length} Verizon Bid Sheets`
+              : "Upload & Open Spreadsheet Editor"}
           </Button>
         </div>
       </form>

@@ -14,11 +14,13 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  Sparkles,
   Users,
 } from "lucide-react";
 
 import { AuctionDetailSheet } from "@/components/admin/auctions/auction-detail-sheet";
 import { AuctionFormDialog } from "@/components/admin/auctions/auction-form-dialog";
+import { DashboardAnalyticsSection } from "@/components/admin/dashboard/dashboard-analytics-section";
 import {
   accessScopeLabel,
   auctionStatusLabel,
@@ -86,9 +88,19 @@ export default function AdminDashboardPage() {
     <div className="space-y-8">
       <PageHeader
         title="Auction Dashboard"
-        description="Live operational overview of Verizon auction events, daily batches, closing deadlines, and recent platform activity."
+        description="Live WessBids operational overview of auction events, Verizon inventory batches, closing deadlines, and platform activity."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/design-system">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+              >
+                UI Components
+              </Button>
+            </Link>
             <Button
               type="button"
               variant="ghost"
@@ -248,175 +260,113 @@ export default function AdminDashboardPage() {
 
             {/* Operational Panels */}
             <div className="grid gap-8 lg:grid-cols-[1.35fr_1fr]">
-              {/* Left Column: Closing Soon + Draft Queue */}
-              <div className="space-y-8">
-                {/* Live / Closing Soon */}
-                <section className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-primary" />
-                      <h2 className="text-base font-semibold tracking-[-0.015em]">
-                        Live &amp; Closing Soon
-                      </h2>
-                    </div>
-                    <Link
-                      href="/admin/auctions?status=published"
-                      className="text-xs font-medium text-primary hover:underline"
-                    >
-                      View live auctions
-                    </Link>
+              {/* Left Column: Live & Closing Soon */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-4 w-4 text-primary" />
+                    <h2 className="text-base font-semibold tracking-[-0.015em]">
+                      Live &amp; Closing Soon
+                    </h2>
                   </div>
+                  <Link
+                    href="/admin/auctions?status=published"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    View live auctions
+                  </Link>
+                </div>
 
-                  {summary.closing_soon.length === 0 ? (
-                    <EmptyState
-                      title="No live auctions right now"
-                      description="Publish a draft auction to open inventory for customer bidding."
-                      action={
-                        <Button
-                          type="button"
-                          size="sm"
-                          leftIcon={<Plus className="h-3.5 w-3.5" />}
-                          onClick={() => {
-                            setEditingAuction(null);
-                            setCreateOpen(true);
-                          }}
-                        >
-                          Create Draft Auction
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <div className="space-y-2">
-                      {summary.closing_soon.map((auction) => {
-                        const countdown = formatClosingCountdown(
-                          auction.closes_at,
-                        );
-                        return (
-                          <button
-                            key={auction.id}
-                            type="button"
-                            onClick={() => setInspectAuctionId(auction.id)}
-                            className="flex w-full flex-col gap-3 bg-muted p-4 text-left transition-colors hover:bg-secondary sm:flex-row sm:items-center sm:justify-between"
-                          >
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="truncate text-sm font-semibold text-foreground">
-                                  {auction.title}
-                                </p>
-                                {auction.reference_code ? (
-                                  <span className="bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                                    {auction.reference_code}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                                <span className="inline-flex items-center gap-1">
-                                  {auction.access_scope ===
-                                  "selected_customers" ? (
-                                    <Lock className="h-3 w-3" />
-                                  ) : (
-                                    <Globe className="h-3 w-3" />
-                                  )}
-                                  {accessScopeLabel(auction.access_scope)}
-                                  {auction.access_scope === "selected_customers"
-                                    ? ` (${auction.selected_customer_count})`
-                                    : ""}
-                                </span>
-                                <span>
-                                  {auction.published_batch_count}/
-                                  {auction.batch_count} batches live
-                                </span>
-                                <span>
-                                  {auction.published_item_count.toLocaleString()}{" "}
-                                  live items
-                                </span>
-                                <span>
-                                  {auction.bid_count.toLocaleString()} bids
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
-                              <Badge
-                                variant={
-                                  countdown.urgent ? "warning" : "success"
-                                }
-                                dot
-                              >
-                                {countdown.label}
-                              </Badge>
-                              <span className="text-[11px] tabular-nums text-muted-foreground">
-                                {auction.closes_at
-                                  ? formatAuctionDateCompact(auction.closes_at)
-                                  : auction.timezone}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                {/* Draft Queue */}
-                <section className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Layers className="h-4 w-4 text-warning" />
-                      <h2 className="text-base font-semibold tracking-[-0.015em]">
-                        Draft Queue
-                      </h2>
-                    </div>
-                    <Link
-                      href="/admin/auctions?status=draft"
-                      className="text-xs font-medium text-primary hover:underline"
-                    >
-                      Manage drafts
-                    </Link>
-                  </div>
-
-                  {summary.draft_queue.length === 0 ? (
-                    <div className="bg-muted px-4 py-6 text-center text-xs text-muted-foreground">
-                      No draft auctions waiting for setup.
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {summary.draft_queue.map((auction) => (
+                {summary.closing_soon.length === 0 ? (
+                  <EmptyState
+                    title="No live auctions right now"
+                    description="Publish a draft auction to open inventory for customer bidding."
+                    action={
+                      <Button
+                        type="button"
+                        size="sm"
+                        leftIcon={<Plus className="h-3.5 w-3.5" />}
+                        onClick={() => {
+                          setEditingAuction(null);
+                          setCreateOpen(true);
+                        }}
+                      >
+                        Create Draft Auction
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    {summary.closing_soon.map((auction) => {
+                      const countdown = formatClosingCountdown(
+                        auction.closes_at,
+                      );
+                      return (
                         <button
                           key={auction.id}
                           type="button"
                           onClick={() => setInspectAuctionId(auction.id)}
-                          className="flex w-full items-center justify-between gap-4 bg-muted px-4 py-3.5 text-left transition-colors hover:bg-secondary"
+                          className="flex w-full flex-col gap-3 bg-muted p-4 text-left transition-colors hover:bg-secondary sm:flex-row sm:items-center sm:justify-between"
                         >
-                          <div className="min-w-0 space-y-1">
+                          <div className="min-w-0 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2">
-                              <p className="truncate text-sm font-medium text-foreground">
+                              <p className="truncate text-sm font-semibold text-foreground">
                                 {auction.title}
                               </p>
-                              <Badge
-                                variant={auctionStatusVariant(auction.status)}
-                              >
-                                {auctionStatusLabel(auction.status)}
-                              </Badge>
+                              {auction.reference_code ? (
+                                <span className="bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                  {auction.reference_code}
+                                </span>
+                              ) : null}
                             </div>
-                            <p className="text-xs tabular-nums text-muted-foreground">
-                              {auction.batch_count} batch
-                              {auction.batch_count === 1 ? "" : "es"} ·{" "}
-                              {auction.item_count.toLocaleString()} items ·{" "}
-                              {accessScopeLabel(auction.access_scope)}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                              <span className="inline-flex items-center gap-1">
+                                {auction.access_scope ===
+                                "selected_customers" ? (
+                                  <Lock className="h-3 w-3" />
+                                ) : (
+                                  <Globe className="h-3 w-3" />
+                                )}
+                                {accessScopeLabel(auction.access_scope)}
+                                {auction.access_scope === "selected_customers"
+                                  ? ` (${auction.selected_customer_count})`
+                                  : ""}
+                              </span>
+                              <span>
+                                {auction.published_batch_count}/
+                                {auction.batch_count} batches live
+                              </span>
+                              <span>
+                                {auction.published_item_count.toLocaleString()}{" "}
+                                live items
+                              </span>
+                              <span>
+                                {auction.bid_count.toLocaleString()} bids
+                              </span>
+                            </div>
                           </div>
-                          <span className="shrink-0 text-xs font-medium text-primary">
-                            Configure →
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              </div>
 
-              {/* Right Column: Lifecycle Totals & Recent Activity */}
+                          <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
+                            <Badge
+                              variant={countdown.urgent ? "warning" : "success"}
+                              dot
+                            >
+                              {countdown.label}
+                            </Badge>
+                            <span className="text-[11px] tabular-nums text-muted-foreground">
+                              {auction.closes_at
+                                ? formatAuctionDateCompact(auction.closes_at)
+                                : auction.timezone}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Right Column: Operational Breakdown + Draft Queue */}
               <div className="space-y-8">
                 {/* Operational Health Tiles */}
                 <section className="space-y-3">
@@ -479,47 +429,141 @@ export default function AdminDashboardPage() {
                   </div>
                 </section>
 
-                {/* Immutable Audit Feed */}
+                {/* Draft Queue */}
                 <section className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Activity className="h-4 w-4 text-primary" />
-                    <h2 className="text-base font-semibold tracking-[-0.015em]">
-                      Recent Activity
-                    </h2>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Layers className="h-4 w-4 text-warning" />
+                      <h2 className="text-base font-semibold tracking-[-0.015em]">
+                        Draft Queue
+                      </h2>
+                    </div>
+                    <Link
+                      href="/admin/auctions?status=draft"
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      Manage drafts
+                    </Link>
                   </div>
 
-                  {summary.recent_activity.length === 0 ? (
+                  {summary.draft_queue.length === 0 ? (
                     <div className="bg-muted px-4 py-6 text-center text-xs text-muted-foreground">
-                      No platform audit activity recorded yet.
+                      No draft auctions waiting for setup.
                     </div>
                   ) : (
-                    <div className="space-y-1.5">
-                      {summary.recent_activity.map((entry) => (
-                        <div
-                          key={entry.id}
-                          className="flex items-start justify-between gap-3 bg-muted px-3.5 py-3"
+                    <div className="space-y-2">
+                      {summary.draft_queue.map((auction) => (
+                        <button
+                          key={auction.id}
+                          type="button"
+                          onClick={() => setInspectAuctionId(auction.id)}
+                          className="flex w-full items-center justify-between gap-4 bg-muted px-4 py-3.5 text-left transition-colors hover:bg-secondary"
                         >
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-xs font-medium text-foreground">
-                              {formatAuditActionLabel(entry.action)}
-                            </p>
-                            <p className="truncate text-[11px] text-muted-foreground">
-                              {entry.actor_email ?? "System"} ·{" "}
-                              <span className="font-mono">
-                                {entry.entity_type}
-                              </span>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="truncate text-sm font-medium text-foreground">
+                                {auction.title}
+                              </p>
+                              <Badge
+                                variant={auctionStatusVariant(auction.status)}
+                              >
+                                {auctionStatusLabel(auction.status)}
+                              </Badge>
+                            </div>
+                            <p className="text-xs tabular-nums text-muted-foreground">
+                              {auction.batch_count} batch
+                              {auction.batch_count === 1 ? "" : "es"} ·{" "}
+                              {auction.item_count.toLocaleString()} items ·{" "}
+                              {accessScopeLabel(auction.access_scope)}
                             </p>
                           </div>
-                          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                            {formatRelativeTime(entry.created_at)}
+                          <span className="shrink-0 text-xs font-medium text-primary">
+                            Configure →
                           </span>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}
                 </section>
               </div>
             </div>
+
+            {/* Executive Financial, Coverage, Customer & Demand Analytics */}
+            <DashboardAnalyticsSection reloadTick={reloadTick} />
+
+            {/* Full-Width Bottom Recent Activity Feed */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-primary" />
+                  <h2 className="text-base font-semibold tracking-[-0.015em]">
+                    Recent Activity
+                  </h2>
+                </div>
+                <Link
+                  href="/admin/audit-logs"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  View all audit logs
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              {summary.recent_activity.length === 0 ? (
+                <div className="bg-muted px-4 py-8 text-center text-xs text-muted-foreground">
+                  No platform audit activity recorded yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="bg-secondary text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <th className="px-4 py-2.5">Event</th>
+                        <th className="px-4 py-2.5">Action Code</th>
+                        <th className="px-4 py-2.5">Actor</th>
+                        <th className="px-4 py-2.5">Target Entity</th>
+                        <th className="px-4 py-2.5 text-right">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.recent_activity.map((entry, idx) => (
+                        <tr
+                          key={entry.id}
+                          className={idx % 2 === 0 ? "bg-card" : "bg-muted"}
+                        >
+                          <td className="px-4 py-3 font-medium text-foreground">
+                            <Link
+                              href={`/admin/audit-logs?action=${encodeURIComponent(entry.action)}`}
+                              className="hover:text-primary hover:underline"
+                            >
+                              {formatAuditActionLabel(entry.action)}
+                            </Link>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-muted-foreground">
+                            {entry.action}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-foreground">
+                            {entry.actor_email ?? "System"}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <Badge variant="outline">
+                              <span className="font-mono">
+                                {entry.entity_type}
+                              </span>
+                            </Badge>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-muted-foreground">
+                            <span title={formatAuctionDateCompact(entry.created_at)}>
+                              {formatRelativeTime(entry.created_at)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
           </div>
         ) : null}
       </SmoothReveal>

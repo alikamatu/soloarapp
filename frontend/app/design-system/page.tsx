@@ -13,6 +13,8 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { RoleGuard } from "@/components/auth/role-guard";
+import { WessBidsLogo } from "@/components/brand/wessbids-logo";
 import { FormField } from "@/components/forms/form-field";
 import { SmoothReveal } from "@/components/motion/motion-primitives";
 import { DataTableShell } from "@/components/tables/data-table-shell";
@@ -116,27 +118,29 @@ export default function DesignSystemPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-30 bg-muted">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 md:px-10">
-          <div className="flex items-center gap-2.5">
-            <Link
-              href="/"
-              className="-ml-2 flex h-9 w-9 items-center justify-center bg-muted text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-              aria-label="Back to home"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <div>
-              <h1 className="text-[15px] font-semibold tracking-[-0.02em]">
-                UI Component Library
-              </h1>
-              <p className="hidden text-[11px] text-muted-foreground sm:block">
-                San Francisco · Square 0px · Borderless · Light / Dark / System
-                · Spring motion
-              </p>
+    <RoleGuard allowedRole="admin">
+      <div className="min-h-screen bg-background">
+        <header className="sticky top-0 z-30 bg-muted">
+          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 md:px-10">
+            <div className="flex items-center gap-2.5">
+              <Link
+                href="/admin/dashboard"
+                className="-ml-2 flex h-9 w-9 items-center justify-center bg-muted text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                aria-label="Back to Admin Dashboard"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Link>
+              <WessBidsLogo compact size="sm" />
+              <div>
+                <h1 className="text-[15px] font-semibold tracking-[-0.02em]">
+                  UI Component Library
+                </h1>
+                <p className="hidden text-[11px] text-muted-foreground sm:block">
+                  WessBids · San Francisco · Square 0px · Borderless · Light /
+                  Dark / System · Spring motion
+                </p>
+              </div>
             </div>
-          </div>
 
           <div className="flex items-center gap-2">
             <ThemeToggle variant="menu" />
@@ -745,6 +749,7 @@ export default function DesignSystemPage() {
           </Button>
         </div>
       </Sheet>
-    </div>
+      </div>
+    </RoleGuard>
   );
 }

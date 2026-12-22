@@ -145,6 +145,45 @@ fn row_to_session_user(row: AuthUserRow) -> AppResult<SessionUserResponse> {
     })
 }
 
+fn mask_identifier_hint(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some((local, domain)) = trimmed.split_once('@') {
+        let prefix: String = local.chars().take(2).collect();
+        format!("{prefix}***@{domain}")
+    } else {
+        let prefix: String = trimmed.chars().take(2).collect();
+        format!("{prefix}***")
+    }
+}
+
+async fn record_rate_limit_audit(
+    state: &AppState,
+    ctx: &ClientContext,
+    endpoint: &str,
+    bucket: &str,
+    identifier_hint: Option<&str>,
+) {
+    let _ = audit_service::record(
+        &state.db,
+        AuditEvent::new(actions::SECURITY_RATE_LIMITED, "security")
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "endpoint": endpoint,
+                "bucket": bucket,
+                "window_secs": state.settings.auth.login_window_secs,
+                "identifier_hint": identifier_hint.map(mask_identifier_hint),
+            })),
+    )
+    .await;
+}
+
 pub struct LoginSuccess {
     pub user: SessionUserResponse,
     pub raw_session_token: String,
@@ -189,8 +228,21 @@ pub async fn login(
 
     let ip_key = format!("login:ip:{}", ctx.ip_key());
     let acct_key = format!("login:id:{identifier}");
-    state.auth_limiter.check_limit(&ip_key)?;
-    state.auth_limiter.check_limit(&acct_key)?;
+    if let Err(err) = state.auth_limiter.check_limit(&ip_key) {
+        record_rate_limit_audit(state, ctx, "/api/v1/auth/login", "ip", Some(&identifier)).await;
+        return Err(err);
+    }
+    if let Err(err) = state.auth_limiter.check_limit(&acct_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/login",
+            "account",
+            Some(&identifier),
+        )
+        .await;
+        return Err(err);
+    }
 
     let user_opt = repository::find_user_for_login(&state.db, &identifier).await?;
 
@@ -334,7 +386,17 @@ pub async fn register_customer(
     payload: RegisterRequest,
 ) -> AppResult<RegisterResponse> {
     let rate_key = format!("register:ip:{}", ctx.ip_key());
-    state.auth_limiter.check_and_record(&rate_key)?;
+    if let Err(err) = state.auth_limiter.check_and_record(&rate_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/register",
+            "ip",
+            Some(&payload.email),
+        )
+        .await;
+        return Err(err);
+    }
 
     let mut field_errors = Vec::new();
 
@@ -503,7 +565,10 @@ pub async fn verify_email(
     payload: VerifyEmailRequest,
 ) -> AppResult<String> {
     let rate_key = format!("verify_email:ip:{}", ctx.ip_key());
-    state.auth_limiter.check_and_record(&rate_key)?;
+    if let Err(err) = state.auth_limiter.check_and_record(&rate_key) {
+        record_rate_limit_audit(state, ctx, "/api/v1/auth/verify-email", "ip", None).await;
+        return Err(err);
+    }
 
     let raw_token = payload.token.trim();
     if raw_token.is_empty() {
@@ -563,8 +628,28 @@ pub async fn resend_verification(
 
     let ip_key = format!("resend_verify:ip:{}", ctx.ip_key());
     let email_key = format!("resend_verify:email:{email}");
-    state.auth_limiter.check_and_record(&ip_key)?;
-    state.auth_limiter.check_and_record(&email_key)?;
+    if let Err(err) = state.auth_limiter.check_and_record(&ip_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/resend-verification",
+            "ip",
+            Some(&email),
+        )
+        .await;
+        return Err(err);
+    }
+    if let Err(err) = state.auth_limiter.check_and_record(&email_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/resend-verification",
+            "email",
+            Some(&email),
+        )
+        .await;
+        return Err(err);
+    }
 
     if let Some(user) = repository::find_user_by_email(&state.db, &email).await? {
         if user.status == UserStatus::Pending.as_str() && user.email_verified_at.is_none() {
@@ -772,8 +857,28 @@ pub async fn forgot_password(
 
     let ip_key = format!("forgot:ip:{}", ctx.ip_key());
     let email_key = format!("forgot:email:{email}");
-    state.auth_limiter.check_and_record(&ip_key)?;
-    state.auth_limiter.check_and_record(&email_key)?;
+    if let Err(err) = state.auth_limiter.check_and_record(&ip_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/forgot-password",
+            "ip",
+            Some(&email),
+        )
+        .await;
+        return Err(err);
+    }
+    if let Err(err) = state.auth_limiter.check_and_record(&email_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/forgot-password",
+            "email",
+            Some(&email),
+        )
+        .await;
+        return Err(err);
+    }
 
     if let Some(user) = repository::find_user_by_email(&state.db, &email).await? {
         if user.status != UserStatus::Suspended.as_str() {
@@ -824,7 +929,10 @@ pub async fn reset_password(
     payload: ResetPasswordRequest,
 ) -> AppResult<String> {
     let rate_key = format!("reset:ip:{}", ctx.ip_key());
-    state.auth_limiter.check_and_record(&rate_key)?;
+    if let Err(err) = state.auth_limiter.check_and_record(&rate_key) {
+        record_rate_limit_audit(state, ctx, "/api/v1/auth/reset-password", "ip", None).await;
+        return Err(err);
+    }
 
     let raw_token = payload.token.trim();
     let mut field_errors = Vec::new();
@@ -892,7 +1000,17 @@ pub async fn verify_reset_token(
     payload: VerifyResetTokenRequest,
 ) -> AppResult<VerifyResetTokenResponse> {
     let rate_key = format!("reset_verify:ip:{}", ctx.ip_key());
-    state.auth_limiter.check_and_record(&rate_key)?;
+    if let Err(err) = state.auth_limiter.check_and_record(&rate_key) {
+        record_rate_limit_audit(
+            state,
+            ctx,
+            "/api/v1/auth/reset-password/verify-token",
+            "ip",
+            None,
+        )
+        .await;
+        return Err(err);
+    }
 
     let raw_token = payload.token.trim();
     if raw_token.is_empty() {

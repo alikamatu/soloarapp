@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none" role="img" aria-label="WessBids Mark">
+  <rect width="512" height="512" fill="#0071E3"/>
+  <polygon points="512,268 512,512 268,512" fill="#005BB8"/>
+  <rect x="230" y="100" width="52" height="52" fill="#7AC7FF"/>
+  <polygon points="138,384 196,384 285,204 227,204" fill="#B8DCFF"/>
+  <polygon points="76,136 134,136 196,384 138,384" fill="#FFFFFF"/>
+  <polygon points="227,204 285,204 374,384 316,384" fill="#E3F0FF"/>
+  <polygon points="316,384 374,384 436,136 378,136" fill="#FFFFFF"/>
+</svg>

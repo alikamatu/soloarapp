@@ -56,7 +56,7 @@ function resolveDownloadBaseUrl(): string {
   return API_BASE_URL;
 }
 
-async function triggerAuthenticatedDownload(
+export async function triggerAuthenticatedDownload(
   path: string,
   fallbackFilename: string,
   query?: Record<string, string | undefined>,

@@ -392,10 +392,11 @@ pub async fn update_mapping(
 )]
 pub async fn revalidate_import(
     State(state): State<AppState>,
-    RequireAdmin(_admin): RequireAdmin,
+    ctx: ClientContext,
+    RequireAdmin(admin): RequireAdmin,
     ApiPath(id): ApiPath<Uuid>,
 ) -> AppResult<ApiResponse<ImportResponse>> {
-    let updated = service::revalidate_import(&state, id).await?;
+    let updated = service::revalidate_import(&state, &ctx, &admin, id).await?;
     Ok(ok(updated))
 }
 
@@ -463,10 +464,11 @@ pub async fn list_errors(
 )]
 pub async fn export_errors_csv(
     State(state): State<AppState>,
-    RequireAdmin(_admin): RequireAdmin,
+    ctx: ClientContext,
+    RequireAdmin(admin): RequireAdmin,
     ApiPath(id): ApiPath<Uuid>,
 ) -> AppResult<Response> {
-    let payload = service::download_errors_csv(&state, id).await?;
+    let payload = service::download_errors_csv(&state, &ctx, &admin, id).await?;
     build_download_response(payload)
 }
 
@@ -480,10 +482,11 @@ pub async fn export_errors_csv(
 )]
 pub async fn download_original(
     State(state): State<AppState>,
-    RequireAdmin(_admin): RequireAdmin,
+    ctx: ClientContext,
+    RequireAdmin(admin): RequireAdmin,
     ApiPath(id): ApiPath<Uuid>,
 ) -> AppResult<Response> {
-    let payload = service::download_original_file(&state, id).await?;
+    let payload = service::download_original_file(&state, &ctx, &admin, id).await?;
     build_download_response(payload)
 }
 
@@ -554,10 +557,11 @@ pub async fn list_mapping_templates(
 )]
 pub async fn create_mapping_template(
     State(state): State<AppState>,
+    ctx: ClientContext,
     RequireAdmin(admin): RequireAdmin,
     ApiJson(payload): ApiJson<CreateColumnMappingTemplateRequest>,
 ) -> AppResult<Created<ColumnMappingTemplateResponse>> {
-    let tpl = service::create_mapping_template(&state, &admin, payload).await?;
+    let tpl = service::create_mapping_template(&state, &ctx, &admin, payload).await?;
     Ok(created(tpl))
 }
 
@@ -571,9 +575,10 @@ pub async fn create_mapping_template(
 )]
 pub async fn delete_mapping_template(
     State(state): State<AppState>,
-    RequireAdmin(_admin): RequireAdmin,
+    ctx: ClientContext,
+    RequireAdmin(admin): RequireAdmin,
     ApiPath(mapping_id): ApiPath<Uuid>,
 ) -> AppResult<NoContent> {
-    service::delete_mapping_template(&state, mapping_id).await?;
+    service::delete_mapping_template(&state, &ctx, &admin, mapping_id).await?;
     Ok(NoContent)
 }

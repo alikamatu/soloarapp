@@ -101,9 +101,20 @@ pub struct ColumnMapping {
     pub quantity: Option<String>,
     #[serde(default)]
     pub reference_price: Option<String>,
+    #[serde(default)]
+    pub offer_price_column: Option<String>,
 }
 
 impl ColumnMapping {
+    /// Resolve the customer-editable offer price column header (defaults to `Unit Offer Price`).
+    pub fn effective_offer_price_column(&self) -> &str {
+        self.offer_price_column
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Unit Offer Price")
+    }
+
     /// Update any mapped field referencing `old_column` to `new_column` when an admin renames a column.
     pub fn rename_column(&mut self, old_column: &str, new_column: &str) {
         let slots = [
@@ -115,6 +126,7 @@ impl ColumnMapping {
             &mut self.description,
             &mut self.quantity,
             &mut self.reference_price,
+            &mut self.offer_price_column,
         ];
         for slot in slots {
             if slot.as_deref() == Some(old_column) {
@@ -134,6 +146,7 @@ impl ColumnMapping {
             &mut self.description,
             &mut self.quantity,
             &mut self.reference_price,
+            &mut self.offer_price_column,
         ];
         for slot in slots {
             if slot.as_deref() == Some(deleted_column) {
@@ -153,6 +166,7 @@ impl ColumnMapping {
             self.description.as_deref(),
             self.quantity.as_deref(),
             self.reference_price.as_deref(),
+            self.offer_price_column.as_deref(),
         ]
         .into_iter()
         .flatten()

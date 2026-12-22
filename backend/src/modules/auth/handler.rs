@@ -39,10 +39,13 @@ pub async fn login(
     ApiJson(payload): ApiJson<LoginRequest>,
 ) -> AppResult<Response> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/login",
+    )
+    .await?;
 
     let result = service::login(&state, &ctx, payload).await?;
     let cookies = build_session_cookies(
@@ -83,10 +86,13 @@ pub async fn register(
     ApiJson(payload): ApiJson<RegisterRequest>,
 ) -> AppResult<Created<RegisterResponse>> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/register",
+    )
+    .await?;
     let response = service::register_customer(&state, &ctx, payload).await?;
     Ok(created(response))
 }
@@ -108,10 +114,13 @@ pub async fn verify_email(
     ApiJson(payload): ApiJson<VerifyEmailRequest>,
 ) -> AppResult<ApiResponse<MessageResponse>> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/verify-email",
+    )
+    .await?;
     let msg = service::verify_email(&state, &ctx, payload).await?;
     Ok(message(msg))
 }
@@ -133,10 +142,13 @@ pub async fn resend_verification(
     ApiJson(payload): ApiJson<ResendVerificationRequest>,
 ) -> AppResult<ApiResponse<MessageResponse>> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/resend-verification",
+    )
+    .await?;
     let msg = service::resend_verification(&state, &ctx, payload).await?;
     Ok(message(msg))
 }
@@ -244,10 +256,13 @@ pub async fn forgot_password(
     ApiJson(payload): ApiJson<ForgotPasswordRequest>,
 ) -> AppResult<ApiResponse<MessageResponse>> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/forgot-password",
+    )
+    .await?;
     let msg = service::forgot_password(&state, &ctx, payload).await?;
     Ok(message(msg))
 }
@@ -270,10 +285,13 @@ pub async fn reset_password(
     ApiJson(payload): ApiJson<ResetPasswordRequest>,
 ) -> AppResult<ApiResponse<MessageResponse>> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/reset-password",
+    )
+    .await?;
     let msg = service::reset_password(&state, &ctx, payload).await?;
     Ok(message(msg))
 }
@@ -295,10 +313,13 @@ pub async fn verify_reset_token(
     ApiJson(payload): ApiJson<VerifyResetTokenRequest>,
 ) -> AppResult<ApiResponse<VerifyResetTokenResponse>> {
     verify_origin_if_present(
+        &state,
         &ctx,
         state.settings.env,
         &state.settings.server.cors_allowed_origins,
-    )?;
+        "/api/v1/auth/reset-password/verify-token",
+    )
+    .await?;
     let result = service::verify_reset_token(&state, &ctx, payload).await?;
     Ok(ok(result))
 }

@@ -171,6 +171,7 @@ fn validate_mapping_columns(
         ("description", mapping.description.as_deref()),
         ("quantity", mapping.quantity.as_deref()),
         ("reference_price", mapping.reference_price.as_deref()),
+        ("offer_price_column", mapping.offer_price_column.as_deref()),
     ];
 
     for (field, col_opt) in pairs {
@@ -653,6 +654,11 @@ pub async fn update_column_mapping(
         reference_price: payload
             .column_mapping
             .reference_price
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        offer_price_column: payload
+            .column_mapping
+            .offer_price_column
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
     };
@@ -1245,7 +1251,12 @@ pub async fn reset_to_original(
 }
 
 /// Explicitly re-validate an import against current batch inventory (useful after external batch edits).
-pub async fn revalidate_import(state: &AppState, import_id: Uuid) -> AppResult<ImportResponse> {
+pub async fn revalidate_import(
+    state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
+    import_id: Uuid,
+) -> AppResult<ImportResponse> {
     let mut tx = database::begin_tx(&state.db).await?;
     let existing = repository::find_import_by_id_for_update(&mut tx, import_id)
         .await?
@@ -1256,12 +1267,30 @@ pub async fn revalidate_import(state: &AppState, import_id: Uuid) -> AppResult<I
     let mapping: ColumnMapping =
         serde_json::from_value(existing.column_mapping).unwrap_or_default();
 
-    revalidate_import_in_tx(
+    let outcome = revalidate_import_in_tx(
         &mut tx,
         import_id,
         existing.auction_batch_id,
         &working_headers,
         &mapping,
+    )
+    .await?;
+
+    audit_service::record_in_tx(
+        &mut tx,
+        AuditEvent::new(actions::IMPORT_REVALIDATED, "import")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(import_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "total_active_rows": outcome.total_active_rows,
+                "valid_rows": outcome.valid_rows,
+                "error_rows": outcome.error_rows,
+            })),
     )
     .await?;
 
@@ -1428,12 +1457,31 @@ pub async fn list_import_errors(
 /// Download the exact unmodified original uploaded spreadsheet file.
 pub async fn download_original_file(
     state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
     import_id: Uuid,
 ) -> AppResult<DownloadFilePayload> {
     let record = repository::find_import_by_id(&state.db, import_id)
         .await?
         .ok_or_else(|| AppError::not_found("Import job was not found"))?;
     let bytes = state.storage.get_bytes(&record.storage_key).await?;
+
+    let _ = audit_service::record(
+        &state.db,
+        AuditEvent::new(actions::IMPORT_ORIGINAL_DOWNLOADED, "import")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(import_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "original_filename": record.original_filename,
+                "byte_size": bytes.len(),
+            })),
+    )
+    .await;
 
     Ok(DownloadFilePayload {
         filename: record.original_filename,
@@ -1537,12 +1585,15 @@ pub async fn export_converted_spreadsheet(
 /// Download row-level validation errors as CSV.
 pub async fn download_errors_csv(
     state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
     import_id: Uuid,
 ) -> AppResult<DownloadFilePayload> {
     let record = repository::find_import_by_id(&state.db, import_id)
         .await?
         .ok_or_else(|| AppError::not_found("Import job was not found"))?;
     let errors = repository::list_all_import_errors(&state.db, import_id).await?;
+    let error_count = errors.len();
     let bytes = export_errors_to_csv(&errors)?;
 
     let stem = record
@@ -1551,6 +1602,23 @@ pub async fn download_errors_csv(
         .map(|(s, _)| s)
         .unwrap_or(&record.original_filename);
     let filename = sanitize_upload_filename(&format!("{stem}_errors.csv"));
+
+    let _ = audit_service::record(
+        &state.db,
+        AuditEvent::new(actions::IMPORT_ERRORS_EXPORTED, "import")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(import_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "filename": filename,
+                "error_count": error_count,
+            })),
+    )
+    .await;
 
     Ok(DownloadFilePayload {
         filename,
@@ -1570,6 +1638,7 @@ pub async fn list_mapping_templates(
 /// Save a reusable column mapping template.
 pub async fn create_mapping_template(
     state: &AppState,
+    ctx: &ClientContext,
     admin: &AuthenticatedUser,
     payload: CreateColumnMappingTemplateRequest,
 ) -> AppResult<ColumnMappingTemplateResponse> {
@@ -1597,6 +1666,7 @@ pub async fn create_mapping_template(
 
     let mapping_json = serde_json::to_value(&payload.mapping)
         .map_err(|err| AppError::internal(format!("failed to serialize mapping: {err}")))?;
+    let is_default = payload.is_default.unwrap_or(false);
 
     let mut tx = database::begin_tx(&state.db).await?;
     if repository::mapping_template_name_exists_in_tx(&mut tx, &name).await? {
@@ -1616,8 +1686,25 @@ pub async fn create_mapping_template(
         description.as_deref(),
         worksheet_name.as_deref(),
         &mapping_json,
-        payload.is_default.unwrap_or(false),
+        is_default,
         admin.user_id,
+    )
+    .await?;
+
+    audit_service::record_in_tx(
+        &mut tx,
+        AuditEvent::new(actions::IMPORT_MAPPING_TEMPLATE_CREATED, "import_column_mapping")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "name": name,
+                "is_default": is_default,
+            })),
     )
     .await?;
 
@@ -1632,11 +1719,39 @@ pub async fn create_mapping_template(
 }
 
 /// Delete a saved column mapping template.
-pub async fn delete_mapping_template(state: &AppState, template_id: Uuid) -> AppResult<()> {
+pub async fn delete_mapping_template(
+    state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
+    template_id: Uuid,
+) -> AppResult<()> {
+    let existing_name = repository::list_mapping_templates(&state.db)
+        .await?
+        .into_iter()
+        .find(|t| t.id == template_id)
+        .map(|t| t.name);
+
     let deleted = repository::delete_mapping_template(&state.db, template_id).await?;
     if deleted == 0 {
         return Err(AppError::not_found("Mapping template was not found"));
     }
+
+    let _ = audit_service::record(
+        &state.db,
+        AuditEvent::new(actions::IMPORT_MAPPING_TEMPLATE_DELETED, "import_column_mapping")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(template_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "name": existing_name,
+            })),
+    )
+    .await;
+
     Ok(())
 }
 

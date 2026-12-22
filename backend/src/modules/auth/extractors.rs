@@ -4,10 +4,12 @@ use std::str::FromStr;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, Method};
+use serde_json::json;
 
 use crate::api::middleware::{is_allowed_origin, CSRF_TOKEN_HEADER, REQUEST_ID_HEADER};
 use crate::api::AppState;
 use crate::config::AppEnv;
+use crate::modules::audit::{actions, service as audit_service, AuditEvent};
 use crate::shared::{AppError, AppResult};
 
 use super::cookies::extract_cookie;
@@ -30,6 +32,55 @@ impl ClientContext {
     }
 }
 
+fn extract_client_context_from_parts(parts: &Parts) -> ClientContext {
+    let ip_address = parts
+        .headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            parts
+                .headers
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(|s| s.chars().take(64).collect());
+
+    let user_agent = parts
+        .headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(256).collect());
+
+    let request_id = parts
+        .headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown")
+        .to_string();
+
+    let origin = parts
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    ClientContext {
+        ip_address,
+        user_agent,
+        request_id,
+        origin,
+    }
+}
+
 impl<S> FromRequestParts<S> for ClientContext
 where
     S: Send + Sync,
@@ -37,64 +88,37 @@ where
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let ip_address = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|raw| raw.split(',').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                parts
-                    .headers
-                    .get("x-real-ip")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            })
-            .map(|s| s.chars().take(64).collect());
-
-        let user_agent = parts
-            .headers
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.chars().take(256).collect());
-
-        let request_id = parts
-            .headers
-            .get(REQUEST_ID_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("unknown")
-            .to_string();
-
-        let origin = parts
-            .headers
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned);
-
-        Ok(Self {
-            ip_address,
-            user_agent,
-            request_id,
-            origin,
-        })
+        Ok(extract_client_context_from_parts(parts))
     }
 }
 
 /// Defense-in-depth origin check for public state-changing auth routes (login, register, reset).
-pub fn verify_origin_if_present(
+pub async fn verify_origin_if_present(
+    state: &AppState,
     ctx: &ClientContext,
     env: AppEnv,
     allowed_origins: &[String],
+    endpoint: &str,
 ) -> AppResult<()> {
     if let Some(origin) = ctx.origin.as_deref() {
         let allow_local_dev = matches!(env, AppEnv::Development);
         if !is_allowed_origin(origin, allowed_origins, allow_local_dev) {
+            let _ = audit_service::record(
+                &state.db,
+                AuditEvent::new(actions::SECURITY_ACCESS_DENIED, "security")
+                    .request_context(
+                        ctx.ip_address.clone(),
+                        ctx.user_agent.clone(),
+                        Some(ctx.request_id.clone()),
+                    )
+                    .metadata(json!({
+                        "reason": "disallowed_origin",
+                        "origin": origin,
+                        "path": endpoint,
+                    })),
+            )
+            .await;
+
             return Err(AppError::forbidden(
                 "Request origin is not permitted for authentication requests",
             ));
@@ -145,17 +169,55 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         })?;
 
         if is_state_changing_method(&parts.method) {
+            let ctx = extract_client_context_from_parts(parts);
             let csrf_header = parts
                 .headers
                 .get(CSRF_TOKEN_HEADER)
                 .and_then(|v| v.to_str().ok())
                 .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| {
-                    AppError::forbidden("Missing CSRF token for state-changing request")
-                })?;
+                .filter(|v| !v.is_empty());
 
-            if !constant_time_hash_eq(csrf_header, &session.csrf_token_hash) {
+            let Some(csrf_token) = csrf_header else {
+                let _ = audit_service::record(
+                    &state.db,
+                    AuditEvent::new(actions::SECURITY_CSRF_REJECTED, "security")
+                        .actor(Some(session.user_id))
+                        .entity_id(Some(session.session_id))
+                        .request_context(
+                            ctx.ip_address,
+                            ctx.user_agent,
+                            Some(ctx.request_id),
+                        )
+                        .metadata(json!({
+                            "reason": "missing_header",
+                            "method": parts.method.as_str(),
+                            "path": parts.uri.path(),
+                        })),
+                )
+                .await;
+                return Err(AppError::forbidden(
+                    "Missing CSRF token for state-changing request",
+                ));
+            };
+
+            if !constant_time_hash_eq(csrf_token, &session.csrf_token_hash) {
+                let _ = audit_service::record(
+                    &state.db,
+                    AuditEvent::new(actions::SECURITY_CSRF_REJECTED, "security")
+                        .actor(Some(session.user_id))
+                        .entity_id(Some(session.session_id))
+                        .request_context(
+                            ctx.ip_address,
+                            ctx.user_agent,
+                            Some(ctx.request_id),
+                        )
+                        .metadata(json!({
+                            "reason": "token_mismatch",
+                            "method": parts.method.as_str(),
+                            "path": parts.uri.path(),
+                        })),
+                )
+                .await;
                 return Err(AppError::forbidden("Invalid CSRF token"));
             }
         }
@@ -189,7 +251,25 @@ impl FromRequestParts<AppState> for RequireAdmin {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let user = AuthenticatedUser::from_request_parts(parts, state).await?;
-        user.require_admin()?;
+        if let Err(err) = user.require_admin() {
+            let ctx = extract_client_context_from_parts(parts);
+            let _ = audit_service::record(
+                &state.db,
+                AuditEvent::new(actions::SECURITY_ACCESS_DENIED, "security")
+                    .actor(Some(user.user_id))
+                    .entity_id(Some(user.user_id))
+                    .request_context(ctx.ip_address, ctx.user_agent, Some(ctx.request_id))
+                    .metadata(json!({
+                        "reason": "insufficient_role",
+                        "required_role": "admin",
+                        "actor_role": user.role.as_str(),
+                        "method": parts.method.as_str(),
+                        "path": parts.uri.path(),
+                    })),
+            )
+            .await;
+            return Err(err);
+        }
         Ok(Self(user))
     }
 }
@@ -207,6 +287,22 @@ impl FromRequestParts<AppState> for RequireCustomer {
     ) -> Result<Self, Self::Rejection> {
         let user = AuthenticatedUser::from_request_parts(parts, state).await?;
         if !user.is_customer() {
+            let ctx = extract_client_context_from_parts(parts);
+            let _ = audit_service::record(
+                &state.db,
+                AuditEvent::new(actions::SECURITY_ACCESS_DENIED, "security")
+                    .actor(Some(user.user_id))
+                    .entity_id(Some(user.user_id))
+                    .request_context(ctx.ip_address, ctx.user_agent, Some(ctx.request_id))
+                    .metadata(json!({
+                        "reason": "insufficient_role",
+                        "required_role": "customer",
+                        "actor_role": user.role.as_str(),
+                        "method": parts.method.as_str(),
+                        "path": parts.uri.path(),
+                    })),
+            )
+            .await;
             return Err(AppError::forbidden(
                 "Customer account privileges are required for this action",
             ));

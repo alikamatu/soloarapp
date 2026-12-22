@@ -1,14 +1,14 @@
-//! Exports module: consolidated Excel workbook generation (`rust_xlsxwriter`) and export history.
-//!
-//! Planned routes under `/api/v1`:
-//! - `POST /exports`
-//! - `GET  /exports/{id}`
-//! - `GET  /exports/{id}/download`
+//! Exports module: configurable CSV/Excel bid workbook generation with column exclusion
+//! (`except columns`), saved admin default download settings, custom filenames, multi-sheet
+//! Verizon workbook fidelity, and immutable highest-bid winner snapshots.
 
-use axum::Router;
+pub mod dto;
+pub mod generator;
+pub mod handler;
+pub mod model;
+pub mod repository;
+pub mod routes;
+pub mod service;
 
-use crate::api::AppState;
-
-pub fn router() -> Router<AppState> {
-    Router::new()
-}
+pub use model::{ExportFileFormat, ExportStatus, ExportType};
+pub use routes::router;

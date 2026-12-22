@@ -74,7 +74,7 @@ impl EmailService {
         let safe_url = escape_html(&verify_url);
         let safe_token = escape_html(raw_token);
 
-        let subject = "Verify your Verizon Auction Management account";
+        let subject = "Verify your WessBids account";
         let html = format!(
             r#"<!DOCTYPE html>
 <html lang="en">
@@ -82,7 +82,7 @@ impl EmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;">
     <tr>
       <td style="padding:32px;">
-        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">Verizon Auction Management Platform</p>
+        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">WessBids</p>
         <h1 style="margin:0 0 16px 0;font-size:22px;font-weight:600;line-height:1.25;color:#1d1d1f;">Verify your email address</h1>
         <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#1d1d1f;">Hello {safe_name},</p>
         <p style="margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#636366;">Complete your account registration by confirming your email address. This link expires in {ttl_hours} hours.</p>
@@ -100,7 +100,7 @@ impl EmailService {
         );
 
         let text = format!(
-            "Verizon Auction Management Platform\n\n\
+            "WessBids\n\n\
              Hello {recipient_name},\n\n\
              Verify your email address to activate your account (expires in {ttl_hours} hours):\n\
              {verify_url}\n\n\
@@ -125,7 +125,7 @@ impl EmailService {
         let safe_url = escape_html(&reset_url);
         let safe_token = escape_html(raw_token);
 
-        let subject = "Reset your Verizon Auction Management password";
+        let subject = "Reset your WessBids password";
         let html = format!(
             r#"<!DOCTYPE html>
 <html lang="en">
@@ -133,7 +133,7 @@ impl EmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;">
     <tr>
       <td style="padding:32px;">
-        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">Verizon Auction Management Platform</p>
+        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">WessBids</p>
         <h1 style="margin:0 0 16px 0;font-size:22px;font-weight:600;line-height:1.25;color:#1d1d1f;">Password reset requested</h1>
         <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#1d1d1f;">Hello {safe_name},</p>
         <p style="margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#636366;">Use the button below to choose a new password. This single-use link expires in {ttl_minutes} minutes.</p>
@@ -151,7 +151,7 @@ impl EmailService {
         );
 
         let text = format!(
-            "Verizon Auction Management Platform\n\n\
+            "WessBids\n\n\
              Hello {recipient_name},\n\n\
              Reset your password using the single-use link below (expires in {ttl_minutes} minutes):\n\
              {reset_url}\n\n\
@@ -176,7 +176,7 @@ impl EmailService {
         let safe_url = escape_html(&reset_url);
         let safe_token = escape_html(raw_token);
 
-        let subject = "Administrator-initiated password reset — Verizon Auctions";
+        let subject = "Administrator-initiated password reset — WessBids";
         let html = format!(
             r#"<!DOCTYPE html>
 <html lang="en">
@@ -184,7 +184,7 @@ impl EmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;">
     <tr>
       <td style="padding:32px;">
-        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">Verizon Auction Management Platform</p>
+        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">WessBids</p>
         <h1 style="margin:0 0 16px 0;font-size:22px;font-weight:600;line-height:1.25;color:#1d1d1f;">Reset your account password</h1>
         <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#1d1d1f;">Hello {safe_name},</p>
         <p style="margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#636366;">A platform administrator has issued a password reset link for your account. Use the button below to choose a new password. This single-use link expires in {ttl_minutes} minutes.</p>
@@ -202,7 +202,7 @@ impl EmailService {
         );
 
         let text = format!(
-            "Verizon Auction Management Platform\n\n\
+            "WessBids\n\n\
              Hello {recipient_name},\n\n\
              A platform administrator initiated a password reset for your account (expires in {ttl_minutes} minutes):\n\
              {reset_url}\n\n\
@@ -229,14 +229,14 @@ impl EmailService {
 
         let (subject, heading, intro, cta_html, cta_text) = match new_status {
             "suspended" => (
-                "Your Verizon Auction Management account has been suspended",
+                "Your WessBids account has been suspended",
                 "Account suspended",
                 "An administrator has suspended your account and ended all active sessions. You will not be able to sign in or submit bids until your account is reactivated.",
                 String::new(),
                 String::new(),
             ),
             _ => (
-                "Your Verizon Auction Management account is active",
+                "Your WessBids account is active",
                 "Account activated",
                 "An administrator has activated your account. You can now sign in and access authorized auctions.",
                 format!(
@@ -268,7 +268,7 @@ impl EmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;">
     <tr>
       <td style="padding:32px;">
-        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">Verizon Auction Management Platform</p>
+        <p style="margin:0 0 12px 0;font-size:12px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#636366;">WessBids</p>
         <h1 style="margin:0 0 16px 0;font-size:22px;font-weight:600;line-height:1.25;color:#1d1d1f;">{heading}</h1>
         <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#1d1d1f;">Hello {safe_name},</p>
         <p style="margin:0 0 24px 0;font-size:15px;line-height:1.6;color:#636366;">{intro}</p>
@@ -283,7 +283,7 @@ impl EmailService {
         );
 
         let text = format!(
-            "Verizon Auction Management Platform\n\n\
+            "WessBids\n\n\
              Hello {recipient_name},\n\n\
              {intro}\n{reason_text}{cta_text}\n\
              If you have questions regarding your account status, contact your platform administrator."

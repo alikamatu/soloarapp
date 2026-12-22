@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   Calendar as CalendarIcon,
@@ -14,6 +15,7 @@ import {
   APPLE_SNAPPY_SPRING,
 } from "@/components/motion/motion-primitives";
 import { Calendar, type DateRange } from "@/components/ui/calendar";
+import { useFloatingPosition } from "@/hooks/use-floating-position";
 import { cn } from "@/lib/utils";
 import type { ValidationState } from "@/lib/validation";
 
@@ -59,16 +61,35 @@ export function DatePicker({
 }: DatePickerProps) {
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+
+  const closeMenu = React.useCallback(() => setOpen(false), []);
+
+  const { position, updatePosition } = useFloatingPosition(
+    open,
+    containerRef,
+    panelRef,
+    {
+      align: "left",
+      matchTriggerWidth: false,
+      minWidth: 304,
+      offset: 4,
+      preferredMaxHeight: 400,
+    },
+    closeMenu,
+  );
 
   React.useEffect(() => {
     if (!open) return;
     function handleOutside(event: MouseEvent) {
+      const target = event.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        containerRef.current?.contains(target) ||
+        panelRef.current?.contains(target)
       ) {
-        setOpen(false);
+        return;
       }
+      setOpen(false);
     }
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
@@ -80,6 +101,16 @@ export function DatePicker({
       document.removeEventListener("keydown", handleKey);
     };
   }, [open]);
+
+  function toggleOpen() {
+    if (disabled) return;
+    if (!open) {
+      updatePosition();
+      setOpen(true);
+    } else {
+      setOpen(false);
+    }
+  }
 
   function selectPreset(daysFromToday: number) {
     const now = new Date();
@@ -102,7 +133,7 @@ export function DatePicker({
         aria-invalid={validationState === "invalid" || undefined}
         whileTap={disabled ? undefined : { scale: 0.992 }}
         transition={APPLE_SNAPPY_SPRING}
-        onClick={() => !disabled && setOpen((prev) => !prev)}
+        onClick={toggleOpen}
         className={cn(
           "flex min-h-[44px] w-full items-center justify-between gap-2 rounded-none px-3 text-left text-base outline-none transition-colors duration-150 disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground sm:min-h-[40px] sm:text-sm",
           TRIGGER_STATES[validationState],
@@ -146,52 +177,73 @@ export function DatePicker({
         </span>
       </motion.button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16, ease: APPLE_EASE }}
-            className="absolute left-0 z-40 mt-1 w-full min-w-[292px] max-w-[328px] overflow-hidden rounded-none bg-popover text-popover-foreground"
-          >
-            <div className="flex items-center gap-1 bg-secondary px-2.5 py-2">
-              <button
-                type="button"
-                onClick={() => selectPreset(0)}
-                className="rounded-none bg-popover px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => selectPreset(1)}
-                className="rounded-none bg-popover px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                Tomorrow
-              </button>
-              <button
-                type="button"
-                onClick={() => selectPreset(7)}
-                className="rounded-none bg-popover px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                +7 Days
-              </button>
-            </div>
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {open && position ? (
+                <motion.div
+                  ref={panelRef}
+                  initial={{
+                    opacity: 0,
+                    y: position.placement === "top" ? 6 : -6,
+                  }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{
+                    opacity: 0,
+                    y: position.placement === "top" ? 4 : -4,
+                  }}
+                  transition={{ duration: 0.16, ease: APPLE_EASE }}
+                  style={{
+                    position: "fixed",
+                    top: position.top,
+                    left: position.left,
+                    width: Math.min(320, window.innerWidth - 16),
+                    maxHeight: position.maxHeight,
+                  }}
+                  className="z-[80] overflow-y-auto rounded-none bg-secondary p-1 text-popover-foreground"
+                >
+                  <div className="bg-popover">
+                    <div className="flex items-center gap-1 bg-secondary px-2.5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => selectPreset(0)}
+                        className="rounded-none bg-popover px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectPreset(1)}
+                        className="rounded-none bg-popover px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                      >
+                        Tomorrow
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectPreset(7)}
+                        className="rounded-none bg-popover px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                      >
+                        +7 Days
+                      </button>
+                    </div>
 
-            <Calendar
-              mode="single"
-              selected={value}
-              minDate={minDate}
-              maxDate={maxDate}
-              onSelect={(date) => {
-                onValueChange(date);
-                setOpen(false);
-              }}
-            />
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+                    <Calendar
+                      mode="single"
+                      selected={value}
+                      minDate={minDate}
+                      maxDate={maxDate}
+                      onSelect={(date) => {
+                        onValueChange(date);
+                        setOpen(false);
+                      }}
+                    />
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -221,16 +273,35 @@ export function DateRangePicker({
 }: DateRangePickerProps) {
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+
+  const closeMenu = React.useCallback(() => setOpen(false), []);
+
+  const { position, updatePosition } = useFloatingPosition(
+    open,
+    containerRef,
+    panelRef,
+    {
+      align: "left",
+      matchTriggerWidth: false,
+      minWidth: 304,
+      offset: 4,
+      preferredMaxHeight: 400,
+    },
+    closeMenu,
+  );
 
   React.useEffect(() => {
     if (!open) return;
     function handleOutside(event: MouseEvent) {
+      const target = event.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        containerRef.current?.contains(target) ||
+        panelRef.current?.contains(target)
       ) {
-        setOpen(false);
+        return;
       }
+      setOpen(false);
     }
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
@@ -242,6 +313,16 @@ export function DateRangePicker({
       document.removeEventListener("keydown", handleKey);
     };
   }, [open]);
+
+  function toggleOpen() {
+    if (disabled) return;
+    if (!open) {
+      updatePosition();
+      setOpen(true);
+    } else {
+      setOpen(false);
+    }
+  }
 
   const label = value?.from
     ? value.to
@@ -258,7 +339,7 @@ export function DateRangePicker({
         aria-expanded={open}
         whileTap={disabled ? undefined : { scale: 0.992 }}
         transition={APPLE_SNAPPY_SPRING}
-        onClick={() => !disabled && setOpen((prev) => !prev)}
+        onClick={toggleOpen}
         className={cn(
           "flex min-h-[44px] w-full items-center justify-between gap-2 rounded-none px-3 text-left text-base outline-none transition-colors duration-150 disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground sm:min-h-[40px] sm:text-sm",
           TRIGGER_STATES[validationState],
@@ -292,30 +373,51 @@ export function DateRangePicker({
         ) : null}
       </motion.button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16, ease: APPLE_EASE }}
-            className="absolute left-0 z-40 mt-1 w-full min-w-[292px] max-w-[328px] overflow-hidden rounded-none bg-popover text-popover-foreground"
-          >
-            <Calendar
-              mode="range"
-              selectedRange={value}
-              minDate={minDate}
-              maxDate={maxDate}
-              onSelectRange={(next) => {
-                onValueChange(next);
-                if (next.from && next.to) {
-                  setOpen(false);
-                }
-              }}
-            />
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {open && position ? (
+                <motion.div
+                  ref={panelRef}
+                  initial={{
+                    opacity: 0,
+                    y: position.placement === "top" ? 6 : -6,
+                  }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{
+                    opacity: 0,
+                    y: position.placement === "top" ? 4 : -4,
+                  }}
+                  transition={{ duration: 0.16, ease: APPLE_EASE }}
+                  style={{
+                    position: "fixed",
+                    top: position.top,
+                    left: position.left,
+                    width: Math.min(320, window.innerWidth - 16),
+                    maxHeight: position.maxHeight,
+                  }}
+                  className="z-[80] overflow-y-auto rounded-none bg-secondary p-1 text-popover-foreground"
+                >
+                  <div className="bg-popover">
+                    <Calendar
+                      mode="range"
+                      selectedRange={value}
+                      minDate={minDate}
+                      maxDate={maxDate}
+                      onSelectRange={(next) => {
+                        onValueChange(next);
+                        if (next.from && next.to) {
+                          setOpen(false);
+                        }
+                      }}
+                    />
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

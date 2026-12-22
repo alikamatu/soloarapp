@@ -5,6 +5,7 @@ import type {
   PaginationQuery,
 } from "@/types/api";
 import type {
+  AdminDashboardAnalytics,
   AuctionAccessControl,
   AuctionAccessScope,
   AuctionBatchRecord,
@@ -15,6 +16,8 @@ import type {
   AuctionStatus,
   BatchStatus,
 } from "@/types/domain";
+
+export type AnalyticsRange = "7d" | "30d" | "90d" | "all";
 
 export interface ListAuctionsQuery extends PaginationQuery {
   status?: AuctionStatus | "";
@@ -89,6 +92,13 @@ export const auctionsApi = {
 
   summary: (signal?: AbortSignal) =>
     api.get<ApiResponse<AuctionDashboardSummary>>("/auctions/summary", {
+      signal,
+      cache: "no-store",
+    }),
+
+  analytics: (range: AnalyticsRange = "30d", signal?: AbortSignal) =>
+    api.get<ApiResponse<AdminDashboardAnalytics>>("/auctions/analytics", {
+      query: { range },
       signal,
       cache: "no-store",
     }),

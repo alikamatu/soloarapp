@@ -12,6 +12,7 @@ pub fn router() -> Router<AppState> {
             get(handler::list_auctions).post(handler::create_auction),
         )
         .route("/auctions/summary", get(handler::dashboard_summary))
+        .route("/auctions/analytics", get(handler::dashboard_analytics))
         .route(
             "/auctions/{id}",
             get(handler::get_auction)

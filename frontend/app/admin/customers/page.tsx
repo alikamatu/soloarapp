@@ -370,7 +370,7 @@ export default function AdminCustomersPage() {
   const hasFilters = Boolean(searchInput || roleFilter || statusFilter);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8">
+    <div className="space-y-8">
       <PageHeader
         title="Customers & Accounts"
         description="Manage customer and administrator accounts, trigger Resend password resets, inspect active sessions and audit activity, and control account status."

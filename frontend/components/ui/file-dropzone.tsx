@@ -15,10 +15,17 @@ import { cn } from "@/lib/utils";
 export interface FileDropzoneProps {
   id?: string;
   maxBytes?: number;
-  file: File | null;
-  onFileChange: (file: File | null, sanitizedName?: string) => void;
+  /** Single-file mode (legacy/default). */
+  file?: File | null;
+  onFileChange?: (file: File | null, sanitizedName?: string) => void;
+  /** Multi-file mode: drop or select multiple Verizon Excel/CSV files at once. */
+  multiple?: boolean;
+  files?: File[];
+  onFilesChange?: (files: File[]) => void;
   onError?: (error: string | null) => void;
   disabled?: boolean;
+  title?: string;
+  subtitle?: string;
   className?: string;
 }
 
@@ -29,15 +36,20 @@ function formatBytes(bytes: number): string {
 }
 
 /**
- * Borderless, solid, sharp-square drag-and-drop Excel (.xlsx) upload zone.
+ * Borderless, solid, sharp-square drag-and-drop Excel (.xlsx/.xls) & CSV upload zone.
  */
 export function FileDropzone({
   id,
   maxBytes = 25 * 1024 * 1024,
-  file,
+  file = null,
   onFileChange,
+  multiple = false,
+  files = [],
+  onFilesChange,
   onError,
   disabled = false,
+  title,
+  subtitle,
   className,
 }: FileDropzoneProps) {
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -45,12 +57,47 @@ export function FileDropzone({
   const [localError, setLocalError] = React.useState<string | null>(null);
   const [sanitizedName, setSanitizedName] = React.useState<string | null>(null);
 
-  function handleSelectedFile(candidate: File | null) {
+  function handleSelectedFiles(candidateList: FileList | File[] | null) {
+    const incoming = candidateList ? Array.from(candidateList) : [];
+
+    if (multiple && onFilesChange) {
+      if (incoming.length === 0) {
+        setLocalError(null);
+        onError?.(null);
+        onFilesChange([]);
+        return;
+      }
+
+      const validFiles: File[] = [...files];
+      const existingNames = new Set(validFiles.map((f) => `${f.name}:${f.size}`));
+      const errors: string[] = [];
+
+      for (const candidate of incoming) {
+        const result = validateExcelFile(candidate, maxBytes);
+        if (!result.valid) {
+          errors.push(`${candidate.name}: ${result.error ?? "Invalid file"}`);
+          continue;
+        }
+        const key = `${candidate.name}:${candidate.size}`;
+        if (!existingNames.has(key)) {
+          existingNames.add(key);
+          validFiles.push(candidate);
+        }
+      }
+
+      const errMsg = errors.length > 0 ? errors.join(" · ") : null;
+      setLocalError(errMsg);
+      onError?.(errMsg);
+      onFilesChange(validFiles);
+      return;
+    }
+
+    const candidate = incoming[0] ?? null;
     if (!candidate) {
       setLocalError(null);
       setSanitizedName(null);
       onError?.(null);
-      onFileChange(null);
+      onFileChange?.(null);
       return;
     }
 
@@ -60,15 +107,23 @@ export function FileDropzone({
       setLocalError(err);
       setSanitizedName(null);
       onError?.(err);
-      onFileChange(null);
+      onFileChange?.(null);
       return;
     }
 
     setLocalError(null);
     setSanitizedName(result.sanitizedName);
     onError?.(null);
-    onFileChange(candidate, result.sanitizedName);
+    onFileChange?.(candidate, result.sanitizedName);
   }
+
+  function removeMultiFile(index: number) {
+    if (!onFilesChange) return;
+    const next = files.filter((_, i) => i !== index);
+    onFilesChange(next);
+  }
+
+  const hasSelection = multiple ? files.length > 0 : Boolean(file);
 
   return (
     <div className={cn("space-y-2", className)}>
@@ -82,8 +137,7 @@ export function FileDropzone({
           event.preventDefault();
           setDragging(false);
           if (disabled) return;
-          const dropped = event.dataTransfer.files?.[0] ?? null;
-          handleSelectedFile(dropped);
+          handleSelectedFiles(event.dataTransfer.files);
         }}
         onClick={() => !disabled && inputRef.current?.click()}
         role="button"
@@ -95,12 +149,12 @@ export function FileDropzone({
           }
         }}
         className={cn(
-          "flex cursor-pointer flex-col items-center justify-center rounded-none px-4 py-8 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "flex cursor-pointer flex-col items-center justify-center rounded-none px-4 py-7 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           dragging
             ? "bg-primary-soft"
             : localError
               ? "bg-destructive-soft"
-              : file
+              : hasSelection
                 ? "bg-success-soft"
                 : "bg-muted hover:bg-secondary",
           disabled && "cursor-not-allowed bg-secondary text-muted-foreground",
@@ -110,16 +164,70 @@ export function FileDropzone({
           id={id}
           ref={inputRef}
           type="file"
+          multiple={multiple}
           accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
           disabled={disabled}
           className="sr-only"
           onChange={(event) => {
-            handleSelectedFile(event.target.files?.[0] ?? null);
+            handleSelectedFiles(event.target.files);
             event.target.value = "";
           }}
         />
 
-        {file ? (
+        {multiple && files.length > 0 ? (
+          <div className="w-full max-w-2xl space-y-2 text-left">
+            <div className="flex items-center justify-between gap-2 pb-1">
+              <p className="text-xs font-semibold text-foreground">
+                {files.length} spreadsheet{files.length === 1 ? "" : "s"} queued
+                — tap anywhere here to add more
+              </p>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleSelectedFiles(null);
+                }}
+                className="bg-secondary px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                Clear all
+              </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {files.map((item, idx) => (
+                <div
+                  key={`${item.name}-${item.size}-${idx}`}
+                  className="flex items-center justify-between gap-2 bg-card px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-none bg-success-soft text-success">
+                      <FileSpreadsheet className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-foreground">
+                        {item.name}
+                      </p>
+                      <p className="flex items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
+                        <CheckCircle2 className="h-3 w-3 text-success" />
+                        <span>{formatBytes(item.size)}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      removeMultiFile(idx);
+                    }}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-none bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : !multiple && file ? (
           <div className="flex w-full max-w-md items-center justify-between gap-3 bg-card px-3.5 py-2.5 text-left">
             <div className="flex min-w-0 items-center gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-none bg-success-soft text-success">
@@ -140,7 +248,7 @@ export function FileDropzone({
               aria-label="Remove selected file"
               onClick={(event) => {
                 event.stopPropagation();
-                handleSelectedFile(null);
+                handleSelectedFiles(null);
               }}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-none bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -153,12 +261,14 @@ export function FileDropzone({
               <Upload className="h-4 w-4" />
             </div>
             <p className="text-sm font-semibold tracking-[-0.01em] text-foreground">
-              Drop Verizon Excel or CSV spreadsheet, or tap to browse
+              {title ??
+                (multiple
+                  ? "Drop one or multiple Verizon Excel/CSV sheets, or tap to browse"
+                  : "Drop Verizon Excel or CSV spreadsheet, or tap to browse")}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Supports `.xlsx`, `.xls`, and `.csv` up to{" "}
-              {Math.round(maxBytes / (1024 * 1024))} MB · Original file retained
-              unmodified
+              {subtitle ??
+                `Supports .xlsx, .xls, and .csv up to ${Math.round(maxBytes / (1024 * 1024))} MB · Original filenames retained unmodified`}
             </p>
           </>
         )}

@@ -1,16 +1,13 @@
-//! Bidding module: individual bids, bulk bids, revisions, bid locking, and validation.
-//!
-//! Planned routes under `/api/v1`:
-//! - `POST  /bids`
-//! - `POST  /bids/bulk`
-//! - `GET   /bids/my-bids`
-//! - `GET   /bids/{id}`
-//! - `PATCH /bids/{id}`
+//! Bidding module: Verizon Excel-sheet customer bidding (single-file & bulk),
+//! auto-saved drafts, offline Excel price upload helper, revisions, username-attributed
+//! customer bid files, and admin highest-bid aggregation with deterministic tie overrides.
 
-use axum::Router;
+pub mod dto;
+pub mod handler;
+pub mod model;
+pub mod repository;
+pub mod routes;
+pub mod service;
 
-use crate::api::AppState;
-
-pub fn router() -> Router<AppState> {
-    Router::new()
-}
+pub use model::{BidItemStatus, BidSubmissionType};
+pub use routes::router;

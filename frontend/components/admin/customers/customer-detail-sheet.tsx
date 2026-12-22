@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   Activity,
+  ArrowUpRight,
   AtSign,
   Building2,
   CheckCircle2,
@@ -964,18 +966,27 @@ function DetailEditor({
               <Activity className="h-3.5 w-3.5" />
               <span>Immutable Audit Activity</span>
             </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              leftIcon={<RefreshCw className="h-3 w-3" />}
-              onClick={() => {
-                setActivityLoading(true);
-                setActivityTick((n) => n + 1);
-              }}
-            >
-              Refresh
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Link
+                href={`/admin/audit-logs?actor_user_id=${record.id}`}
+                className="inline-flex min-h-[34px] items-center gap-1 bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                Full Audit Logs
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                leftIcon={<RefreshCw className="h-3 w-3" />}
+                onClick={() => {
+                  setActivityLoading(true);
+                  setActivityTick((n) => n + 1);
+                }}
+              >
+                Refresh
+              </Button>
+            </div>
           </div>
 
           <ApiErrorBanner error={activityError} />

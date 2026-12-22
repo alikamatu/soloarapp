@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
 import { APPLE_EASE } from "@/components/motion/motion-primitives";
 import { Badge } from "@/components/ui/badge";
+import { useFloatingPosition } from "@/hooks/use-floating-position";
 import { sanitizeSearchQuery } from "@/lib/sanitize";
 import { cn } from "@/lib/utils";
 import type { ValidationState } from "@/lib/validation";
@@ -58,6 +60,7 @@ export function Combobox({
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
 
   const selectedOptions = React.useMemo(
@@ -81,16 +84,31 @@ export function Combobox({
     setQuery("");
   }, []);
 
+  const { position, updatePosition } = useFloatingPosition(
+    open,
+    containerRef,
+    panelRef,
+    {
+      align: "left",
+      matchTriggerWidth: true,
+      offset: 4,
+      preferredMaxHeight: 320,
+    },
+    closeMenu,
+  );
+
   React.useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
     function handleOutside(event: MouseEvent) {
+      const target = event.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        containerRef.current?.contains(target) ||
+        panelRef.current?.contains(target)
       ) {
-        closeMenu();
+        return;
       }
+      closeMenu();
     }
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") closeMenu();
@@ -103,6 +121,12 @@ export function Combobox({
       document.removeEventListener("keydown", handleKey);
     };
   }, [open, closeMenu]);
+
+  function openMenu() {
+    if (disabled) return;
+    updatePosition();
+    setOpen(true);
+  }
 
   function toggleValue(val: string) {
     if (multiple) {
@@ -126,13 +150,13 @@ export function Combobox({
         aria-expanded={open}
         aria-controls={`${id ?? "combobox"}-listbox`}
         aria-disabled={disabled}
-        onClick={() => !disabled && (open ? closeMenu() : setOpen(true))}
+        onClick={() => !disabled && (open ? closeMenu() : openMenu())}
         onKeyDown={(event) => {
           if (disabled) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             if (open) closeMenu();
-            else setOpen(true);
+            else openMenu();
           }
         }}
         className={cn(
@@ -180,85 +204,106 @@ export function Combobox({
         />
       </div>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16, ease: APPLE_EASE }}
-            className="absolute z-40 mt-1 w-full overflow-hidden rounded-none bg-popover text-popover-foreground"
-          >
-            <div className="flex items-center gap-2 bg-secondary px-3 py-2">
-              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={query}
-                placeholder={searchPlaceholder}
-                onChange={(event) =>
-                  setQuery(sanitizeSearchQuery(event.target.value, 80))
-                }
-                className="w-full bg-secondary text-base text-foreground outline-none placeholder:text-muted-foreground sm:text-sm"
-              />
-              {query ? (
-                <button
-                  type="button"
-                  aria-label="Clear filter"
-                  onClick={() => setQuery("")}
-                  className="bg-accent p-1 text-muted-foreground hover:text-foreground"
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {open && position ? (
+                <motion.div
+                  ref={panelRef}
+                  initial={{
+                    opacity: 0,
+                    y: position.placement === "top" ? 6 : -6,
+                  }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{
+                    opacity: 0,
+                    y: position.placement === "top" ? 4 : -4,
+                  }}
+                  transition={{ duration: 0.16, ease: APPLE_EASE }}
+                  style={{
+                    position: "fixed",
+                    top: position.top,
+                    left: position.left,
+                    width: position.width,
+                    maxHeight: position.maxHeight,
+                  }}
+                  className="z-[80] flex flex-col overflow-hidden rounded-none bg-secondary p-1 text-popover-foreground"
                 >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              ) : null}
-            </div>
+                  <div className="flex items-center gap-2 bg-popover px-3 py-2">
+                    <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={query}
+                      placeholder={searchPlaceholder}
+                      onChange={(event) =>
+                        setQuery(sanitizeSearchQuery(event.target.value, 80))
+                      }
+                      className="w-full bg-popover text-base text-foreground outline-none placeholder:text-muted-foreground sm:text-sm"
+                    />
+                    {query ? (
+                      <button
+                        type="button"
+                        aria-label="Clear filter"
+                        onClick={() => setQuery("")}
+                        className="bg-accent p-1 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
 
-            <ul
-              id={`${id ?? "combobox"}-listbox`}
-              role="listbox"
-              aria-multiselectable={multiple || undefined}
-              className="max-h-60 overflow-y-auto p-1"
-            >
-              {filtered.length === 0 ? (
-                <li className="px-3 py-6 text-center text-xs text-muted-foreground">
-                  {emptyText}
-                </li>
-              ) : (
-                filtered.map((opt) => {
-                  const isSelected = values.includes(opt.value);
-                  return (
-                    <li
-                      key={opt.value}
-                      role="option"
-                      aria-selected={isSelected}
-                      aria-disabled={opt.disabled}
-                      onClick={() => !opt.disabled && toggleValue(opt.value)}
-                      className={cn(
-                        "flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-none px-3 py-2 text-sm transition-colors hover:bg-primary-soft sm:min-h-[36px]",
-                        isSelected && "font-medium text-primary",
-                        opt.disabled &&
-                          "cursor-not-allowed text-muted-foreground",
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate">{opt.label}</p>
-                        {opt.description ? (
-                          <p className="truncate text-xs font-normal text-muted-foreground">
-                            {opt.description}
-                          </p>
-                        ) : null}
-                      </div>
-                      {isSelected ? (
-                        <Check className="h-4 w-4 shrink-0 text-primary" />
-                      ) : null}
-                    </li>
-                  );
-                })
-              )}
-            </ul>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+                  <ul
+                    id={`${id ?? "combobox"}-listbox`}
+                    role="listbox"
+                    aria-multiselectable={multiple || undefined}
+                    className="mt-1 flex-1 overflow-y-auto bg-popover p-1"
+                  >
+                    {filtered.length === 0 ? (
+                      <li className="px-3 py-6 text-center text-xs text-muted-foreground">
+                        {emptyText}
+                      </li>
+                    ) : (
+                      filtered.map((opt) => {
+                        const isSelected = values.includes(opt.value);
+                        return (
+                          <li
+                            key={opt.value}
+                            role="option"
+                            aria-selected={isSelected}
+                            aria-disabled={opt.disabled}
+                            onClick={() =>
+                              !opt.disabled && toggleValue(opt.value)
+                            }
+                            className={cn(
+                              "flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-none px-3 py-2 text-sm transition-colors hover:bg-primary-soft sm:min-h-[36px]",
+                              isSelected && "font-medium text-primary",
+                              opt.disabled &&
+                                "cursor-not-allowed text-muted-foreground",
+                            )}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate">{opt.label}</p>
+                              {opt.description ? (
+                                <p className="truncate text-xs font-normal text-muted-foreground">
+                                  {opt.description}
+                                </p>
+                              ) : null}
+                            </div>
+                            {isSelected ? (
+                              <Check className="h-4 w-4 shrink-0 text-primary" />
+                            ) : null}
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

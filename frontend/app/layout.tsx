@@ -10,12 +10,48 @@ import "@/styles/globals.css";
 const THEME_INIT_SCRIPT = `(function(){try{var k="verizon-auction-theme";var t=localStorage.getItem(k);var d=t==="dark"||(t!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
 export const metadata: Metadata = {
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+  ),
+  applicationName: "WessBids",
   title: {
-    default: "Verizon Auction Management Platform",
-    template: "%s | Verizon Auction Management Platform",
+    default: "WessBids — Wholesale Auction & Bidding Platform",
+    template: "%s | WessBids",
   },
   description:
-    "Centralized platform for daily Verizon auction workbooks, inventory search, bidding, statistical price validation, consolidated exports, and results.",
+    "WessBids centralizes daily wholesale auction workbooks, inventory intake, bulk bidding with deterministic statistical price protection, consolidated exports, and winner reconciliation.",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
+    ],
+    shortcut: [{ url: "/favicon.ico" }],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    title: "WessBids — Wholesale Auction & Bidding Platform",
+    description:
+      "Precision wholesale bidding, spreadsheet inventory management, statistical price protection, and consolidated auction exports.",
+    siteName: "WessBids",
+    type: "website",
+    images: [
+      {
+        url: "/brand/wessbids-og.png",
+        width: 1200,
+        height: 630,
+        alt: "WessBids — Wholesale Auction & Bidding Platform",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "WessBids — Wholesale Auction & Bidding Platform",
+    description:
+      "Precision wholesale bidding, spreadsheet inventory management, and statistical price protection.",
+    images: ["/brand/wessbids-og.png"],
+  },
 };
 
 export const viewport: Viewport = {

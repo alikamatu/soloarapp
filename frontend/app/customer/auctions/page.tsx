@@ -344,7 +344,7 @@ export default function CustomerAuctionsPage() {
 
                     <div className="flex flex-col gap-2">
                       <Link
-                        href={`/customer/items?auction_id=${auction.id}`}
+                        href={`/customer/bulk-bidding?auction_id=${auction.id}`}
                         className="block"
                       >
                         <Button
@@ -353,6 +353,19 @@ export default function CustomerAuctionsPage() {
                           size="sm"
                           className="w-full"
                           rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                        >
+                          {isLive ? "Open Bid Sheets" : "View Bid Sheets"}
+                        </Button>
+                      </Link>
+                      <Link
+                        href={`/customer/items?auction_id=${auction.id}`}
+                        className="block"
+                      >
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          className="w-full"
                         >
                           Browse Inventory
                         </Button>

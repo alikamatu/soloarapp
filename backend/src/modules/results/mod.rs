@@ -1,14 +1,14 @@
-//! Results module: winning outcomes, unsuccessful bids, final prices, and results workbook import.
-//!
-//! Planned routes under `/api/v1`:
-//! - `POST /results/import`
-//! - `POST /results`
-//! - `GET  /results`
+//! Results module: Verizon Won-Bids upload, automatic winner attribution against
+//! `highest_bid_snapshots`, append-only `auction_results` persistence, and per-customer
+//! winner sheet exports.
 
-use axum::Router;
+pub mod dto;
+pub mod handler;
+pub mod history;
+pub mod model;
+pub mod repository;
+pub mod routes;
+pub mod service;
 
-use crate::api::AppState;
-
-pub fn router() -> Router<AppState> {
-    Router::new()
-}
+pub use model::OutcomeStatus;
+pub use routes::router;

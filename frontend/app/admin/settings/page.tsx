@@ -1,3 +1,4 @@
+import { PriceGuardSettingsSection } from "@/components/admin/settings/price-guard-settings";
 import { PageHeader } from "@/components/layout/page-header";
 import { AccountSettingsSections } from "@/components/settings/account-settings-sections";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -5,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 
 export default function AdminSettingsPage() {
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="Administrator Settings"
         description="Manage appearance, administrator profile details, and account password security."
@@ -23,6 +24,8 @@ export default function AdminSettingsPage() {
         </div>
         <ThemeToggle variant="segmented" />
       </section>
+
+      <PriceGuardSettingsSection />
 
       <AccountSettingsSections />
     </div>

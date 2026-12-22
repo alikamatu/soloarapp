@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" fill="none" role="img" aria-label="WessBids">
+  <g transform="translate(16 16) scale(0.25)">
+    <rect width="512" height="512" fill="#0071E3"/>
+    <polygon points="512,268 512,512 268,512" fill="#005BB8"/>
+    <rect x="230" y="100" width="52" height="52" fill="#7AC7FF"/>
+    <polygon points="138,384 196,384 285,204 227,204" fill="#B8DCFF"/>
+    <polygon points="76,136 134,136 196,384 138,384" fill="#FFFFFF"/>
+    <polygon points="227,204 285,204 374,384 316,384" fill="#E3F0FF"/>
+    <polygon points="316,384 374,384 436,136 378,136" fill="#FFFFFF"/>
+  </g>
+  <text x="176" y="106" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="82" font-weight="700" letter-spacing="-2.6" fill="#1D1D1F">Wess<tspan fill="#0071E3">Bids</tspan></text>
+</svg>
