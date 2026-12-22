@@ -10,6 +10,62 @@
 
 **WessBids** is a wholesale auction and bidding platform built to manage daily Verizon auction workbooks end to end—from Excel/CSV intake and live spreadsheet editing, to authorized customer sheet bidding with deterministic statistical price protection, administrator bid aggregation with invisible margin deductions, customizable CSV/Excel exports, Verizon won-bid reconciliation, and an immutable forensic audit trail.
 
+The live application is available at [https://solar.verndly.com](https://solar.verndly.com).
+
+---
+
+## Screenshots
+
+Dark-theme captures of the live product. Account emails and customer identifiers are redacted.
+
+### Landing page (`/`)
+
+Sign In entry point with Administrator and Customer portal cards.
+
+![Landing page with Sign In and portal cards](docs/screenshots/01-home.png)
+
+### Sign In (`/login`)
+
+Administrator and customer sign-in form.
+
+![Sign In form](docs/screenshots/02-login.png)
+
+### Auction Dashboard (`/admin/dashboard`)
+
+Stat cards, live auction status, and recent platform activity.
+
+![Auction Dashboard with stat cards, live auction, and recent activity](docs/screenshots/03-admin-dashboard.png)
+
+### Auction Management (`/admin/auctions`)
+
+Auction list with lifecycle filters and schedule details.
+
+![Auction Management list with filters](docs/screenshots/04-admin-auctions.png)
+
+### Excel & CSV Imports (`/admin/imports`)
+
+Workbook upload dropzone and import history.
+
+![Excel and CSV Imports page with upload dropzone](docs/screenshots/05-admin-imports.png)
+
+### Customers & Accounts (`/admin/customers`)
+
+Administrator and customer account list with status, sessions, and last sign-in.
+
+![Customers and Accounts list](docs/screenshots/06-admin-customers.png)
+
+### Administrator Settings (`/admin/settings`)
+
+Appearance, account profile, password security, and active sessions.
+
+![Administrator Settings for appearance, profile, and security](docs/screenshots/07-admin-settings.png)
+
+### UI Component Library (`/design-system`)
+
+Shared buttons, inputs, alerts, selectors, and calendar controls.
+
+![UI Component Library](docs/screenshots/08-design-system.png)
+
 ---
 
 ## Key Capabilities
@@ -99,6 +155,7 @@
 │   ├── nginx/                        # default.conf (local) & https.conf.example (production TLS)
 │   └── postgres/                     # init-databases.sql (creates verizon_auction + _test)
 ├── docs/                             # OVERVIEW.md, ARCHITECTURE.md, API.md, DEVELOPMENT_AND_DEPLOYMENT.md, ProjectOV.md
+│   └── screenshots/                  # Dark-theme product screenshots used in this README
 ├── CONTRIBUTING.md                   # Coding, UI design-system, and PR guidelines
 ├── SECURITY.md                       # Security architecture & disclosure policy
 ├── docker-compose.yml                # Local full-stack orchestration
