@@ -74,7 +74,16 @@ function exportTypeLabel(t: ExportType): string {
       return "Individual Customer File";
     case "all_bids_detail":
       return "All Individual Bids";
+    case "wess_submission":
+      return "WESS File";
+    case "verizon_sheet":
+      return "Verizon Sheet";
   }
+}
+
+/** These follow one sale's file layout, so they always need a sheet. */
+function isSubmissionType(t: ExportType): boolean {
+  return t === "wess_submission" || t === "verizon_sheet";
 }
 
 type ExportStudioTab = "builder" | "history" | "defaults";
@@ -325,6 +334,16 @@ function AdminExportsStudio() {
     });
   }
 
+  const selectedStem =
+    overview?.sheets.find((s) => s.import_id === selectedImportId)
+      ?.original_stem ?? "122126-4I";
+  const submissionFilename =
+    exportType === "wess_submission"
+      ? `${selectedStem}-WESS.${format}`
+      : `${selectedStem}.${format}`;
+  const needsSheet =
+    exportType === "individual_customer" || isSubmissionType(exportType);
+
   async function handleGenerateExport(event: React.FormEvent) {
     event.preventDefault();
     if (!selectedAuctionId) return;
@@ -528,6 +547,18 @@ function AdminExportsStudio() {
                           "Highest Unit Offer Price per Listing Id + saves Winner Snapshot",
                       },
                       {
+                        value: "wess_submission",
+                        label: "WESS File",
+                        description:
+                          "Winning bids for one sale, with your price and the bidder's price side by side",
+                      },
+                      {
+                        value: "verizon_sheet",
+                        label: "Verizon Sheet",
+                        description:
+                          "Verizon's own sheet for one sale with the final prices filled in",
+                      },
+                      {
                         value: "individual_customer",
                         label: "Individual Customer Bid File",
                         description:
@@ -540,20 +571,28 @@ function AdminExportsStudio() {
                           "Every bid from every customer across selected file(s)",
                       },
                     ]}
-                    onValueChange={(next) => setExportType(next as ExportType)}
+                    onValueChange={(next) => {
+                      const type = next as ExportType;
+                      setExportType(type);
+                      if (isSubmissionType(type) && !selectedImportId) {
+                        setSelectedImportId(
+                          overview?.sheets[0]?.import_id ?? "",
+                        );
+                      }
+                    }}
                   />
                 </FormField>
 
                 <FormField
                   id="export-sheet"
                   label="Verizon Bid Sheet"
-                  required={exportType === "individual_customer"}
+                  required={needsSheet}
                 >
                   <Select
                     id="export-sheet"
                     value={selectedImportId}
                     options={[
-                      ...(exportType !== "individual_customer"
+                      ...(!needsSheet
                         ? [
                             {
                               value: "",
@@ -637,7 +676,11 @@ function AdminExportsStudio() {
                 id="export-custom-filename"
                 label="Custom Export Filename"
                 optional
-                hint={`Leave blank to use your saved default pattern (${savedSettings?.default_filename_pattern ?? "{original_name}_highest_bids"}). Extension (.${format}) is appended automatically.`}
+                hint={
+                  isSubmissionType(exportType)
+                    ? `Leave blank to use ${submissionFilename}.`
+                    : `Leave blank to use your saved default pattern (${savedSettings?.default_filename_pattern ?? "{original_name}_highest_bids"}). Extension (.${format}) is appended automatically.`
+                }
               >
                 <Input
                   id="export-custom-filename"
@@ -645,7 +688,9 @@ function AdminExportsStudio() {
                   sanitizer="text"
                   maxLength={140}
                   placeholder={
-                    selectedImportId
+                    isSubmissionType(exportType)
+                      ? submissionFilename
+                      : selectedImportId
                       ? `${overview?.sheets.find((s) => s.import_id === selectedImportId)?.original_stem ?? "122126-4I"}_verizon_submit`
                       : "Verizon_Daily_Highest_Bids"
                   }
@@ -789,6 +834,7 @@ function AdminExportsStudio() {
                   loadingText="Generating & snapshotting…"
                   disabled={
                     !selectedAuctionId ||
+                    (needsSheet && !selectedImportId) ||
                     (exportType === "individual_customer" &&
                       (!selectedImportId || !selectedCustomerId))
                   }

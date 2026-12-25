@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 
 use chrono::Utc;
+use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde_json::json;
 use uuid::Uuid;
@@ -11,9 +12,11 @@ use crate::config::database;
 use crate::modules::audit::{actions, service as audit_service, AuditEvent};
 use crate::modules::auth::service::sanitize_text;
 use crate::modules::auth::{AuthenticatedUser, ClientContext};
+use crate::modules::bidders::{naming, repository as bidders_repo};
 use crate::modules::bidding::repository as bidding_repo;
 use crate::modules::bidding::service::{
-    format_money, load_auction_deduction_map, original_filename_stem, sanitize_filename_token,
+    format_money, load_auction_deduction_map, original_filename_stem, parse_positive_offer_price,
+    sanitize_filename_token,
 };
 use crate::modules::exports::generator::{
     generate_csv_bytes, generate_xlsx_workbook, ExportSheetPayload,
@@ -29,7 +32,7 @@ use crate::shared::{AppError, AppResult, FieldError, FileStorage, PaginationMeta
 
 use super::dto::{
     AuctionResultResponse, CustomerWinnerSummaryResponse, DownloadWinnersQuery, ListResultsQuery,
-    MatchVerizonWonResponse, MatchedWonRowSummary, UnmatchedWonRow,
+    MatchVerizonWonResponse, MatchedWonRowSummary, UnmatchedWonRow, EditOutcomeRequest,
 };
 use super::model::{AuctionResultRecordRow, CustomerWinnerSummaryRow, OutcomeStatus};
 use super::repository;
@@ -106,9 +109,10 @@ fn result_row_to_response(row: AuctionResultRecordRow, include_internal_spread: 
     }
 }
 
-/// Upload Verizon's returned Won-Bids `.xlsx`/`.xls`/`.csv` file and automatically match every
-/// won `Listing Id` against our permanent `highest_bid_snapshots` (falling back to live highest bids)
-/// to identify every individual winning customer.
+/// Upload Verizon's award file and work out which lots we won.
+///
+/// Each `Listing Id` is compared with the price in our latest submission (`highest_bid_snapshots`),
+/// falling back to live highest bids when nothing was exported.
 pub async fn match_verizon_won_bids(
     state: &AppState,
     ctx: &ClientContext,
@@ -156,24 +160,30 @@ pub async fn match_verizon_won_bids(
             )
         })?;
 
-    let won_price_col = parsed
-        .headers
-        .iter()
-        .find(|h| {
-            matches!(
-                normalize_header_token(h).as_str(),
-                "unit_offer_price"
-                    | "winning_unit_offer_price"
-                    | "won_price"
-                    | "award_price"
-                    | "awarded_price"
-                    | "final_price"
-                    | "winning_price"
-                    | "offer_price"
-                    | "unit_price"
-            )
+    let find_column = |names: &[&str]| {
+        names.iter().find_map(|name| {
+            parsed
+                .headers
+                .iter()
+                .find(|h| normalize_header_token(h) == *name)
+                .cloned()
         })
-        .cloned();
+    };
+    // Most specific first: an award file may also repeat the price we offered.
+    let won_price_col = find_column(&[
+        "unit_awarded_price",
+        "awarded_unit_price",
+        "awarded_price",
+        "award_price",
+        "winning_unit_offer_price",
+        "winning_price",
+        "won_price",
+        "final_price",
+        "unit_offer_price",
+        "offer_price",
+        "unit_price",
+    ]);
+    let quantity_col = find_column(&["awarded_quantity", "quantity_awarded", "quantity", "qty"]);
 
     // Load authoritative winner lookup keyed by lowercase `Listing Id`
     struct WinnerCandidate {
@@ -181,6 +191,7 @@ pub async fn match_verizon_won_bids(
         auction_batch_id: Uuid,
         original_filename: String,
         quantity: i32,
+        import_id: Option<Uuid>,
         winning_bid_item_id: Option<Uuid>,
         winning_customer_id: Option<Uuid>,
         winning_username: Option<String>,
@@ -190,9 +201,9 @@ pub async fn match_verizon_won_bids(
     }
 
     let item_batches = repository::fetch_item_batch_map(&state.db, auction_id).await?;
-    let batch_by_item: HashMap<Uuid, Uuid> = item_batches
-        .iter()
-        .map(|(item_id, batch_id, _)| (*item_id, *batch_id))
+    let batch_by_item: HashMap<Uuid, (Uuid, Option<Uuid>)> = item_batches
+        .into_iter()
+        .map(|(item_id, batch_id, import_id)| (item_id, (batch_id, import_id)))
         .collect();
 
     let deduction_map = load_auction_deduction_map(state, auction_id).await?;
@@ -206,7 +217,7 @@ pub async fn match_verizon_won_bids(
     };
 
     for snap in snapshots {
-        if let Some(&batch_id) = batch_by_item.get(&snap.auction_item_id) {
+        if let Some(&(batch_id, import_id)) = batch_by_item.get(&snap.auction_item_id) {
             let expected_vz = snap.adjusted_unit_price.or_else(|| {
                 snap.winning_unit_price
                     .map(|p| (p - snap.deduction_amount).max(Decimal::ZERO).round_dp(2))
@@ -218,6 +229,7 @@ pub async fn match_verizon_won_bids(
                     auction_batch_id: batch_id,
                     original_filename: snap.original_filename,
                     quantity: snap.quantity,
+                    import_id,
                     winning_bid_item_id: snap.winning_bid_item_id,
                     winning_customer_id: snap.winning_customer_id,
                     winning_username: snap.winning_username,
@@ -236,7 +248,7 @@ pub async fn match_verizon_won_bids(
     for row in live_agg {
         let key = row.source_item_id.trim().to_ascii_lowercase();
         let (inv_deduct, expected_vz) = if let Some(up) = row.winning_unit_price {
-            let outcome = deduction_map.resolve(row.import_id, up);
+            let outcome = deduction_map.resolve((&row).into(), up);
             (outcome.applied_deduction, Some(outcome.adjusted_unit_price))
         } else {
             (Decimal::ZERO, None)
@@ -246,6 +258,7 @@ pub async fn match_verizon_won_bids(
             auction_batch_id: row.auction_batch_id,
             original_filename: row.original_filename,
             quantity: row.quantity,
+            import_id: row.import_id,
             winning_bid_item_id: row.winning_bid_item_id,
             winning_customer_id: row.winning_customer_id,
             winning_username: row.winning_username,
@@ -275,12 +288,15 @@ pub async fn match_verizon_won_bids(
     let mut matched_rows: Vec<MatchedWonRowSummary> = Vec::new();
     let mut unmatched_rows: Vec<UnmatchedWonRow> = Vec::new();
     let mut matched_won_count = 0_usize;
+    let mut lost_count = 0_usize;
+    let mut review_count = 0_usize;
     let mut no_winner_count = 0_usize;
     let mut price_mismatch_count = 0_usize;
     let mut total_won_value = Decimal::ZERO;
     let mut total_verizon_cost = Decimal::ZERO;
     let mut total_deduction_added_back = Decimal::ZERO;
     let mut seen_items: HashSet<Uuid> = HashSet::new();
+    let mut seen_imports: HashSet<Uuid> = HashSet::new();
     let mut learned_won_prices: Vec<(Uuid, Uuid, Decimal, chrono::DateTime<Utc>)> = Vec::new();
 
     for row in &parsed.rows {
@@ -311,34 +327,57 @@ pub async fn match_verizon_won_bids(
             continue;
         }
 
+        if let Some(import_id) = candidate.import_id {
+            seen_imports.insert(import_id);
+        }
+
+        // Verizon also lists lots nobody here bid on; those are not ours to record.
+        let (Some(customer_price), Some(_)) =
+            (candidate.winning_unit_price, candidate.winning_customer_id)
+        else {
+            no_winner_count += 1;
+            continue;
+        };
+
         let verizon_price: Option<Decimal> = won_price_col
             .as_deref()
             .and_then(|col| row.cells.get(col))
-            .and_then(|raw| parse_non_negative_price(raw).ok().flatten());
-
-        // Verizon's award cost defaults to the deducted price we submitted when the award sheet omits prices
-        let verizon_award_price = verizon_price.or(candidate.expected_verizon_price);
-        let add_back = candidate.invisible_deduction;
-
-        // Automatically ADD the invisible deduction back onto Verizon's returned award price!
-        let restored_customer_price = verizon_award_price
-            .map(|vp| (vp + add_back).round_dp(2))
-            .or(candidate.winning_unit_price);
-
-        // Compare Verizon's awarded price against our deducted Verizon submission price (no false mismatch!)
-        let expected_compare = candidate
+            .and_then(|raw| parse_non_negative_price(raw).ok().flatten())
+            .map(|p| p.round_dp(2));
+        let expected_price = candidate
             .expected_verizon_price
-            .or(candidate.winning_unit_price);
-        let price_mismatch = match (verizon_price, expected_compare) {
-            (Some(vp), Some(ep)) => vp.round_dp(2) != ep.round_dp(2),
-            _ => false,
+            .unwrap_or(customer_price)
+            .round_dp(2);
+
+        // Verizon publishes the winning price for each lot, so we only won where it equals the price we
+        // sent. A sheet with no price column at all is a plain list of our wins.
+        let outcome = match (won_price_col.is_some(), verizon_price) {
+            (false, _) => OutcomeStatus::Won,
+            (true, Some(price)) if price == expected_price => OutcomeStatus::Won,
+            (true, Some(price)) if price > expected_price => OutcomeStatus::Lost,
+            (true, _) => OutcomeStatus::Pending,
         };
-        if price_mismatch {
-            price_mismatch_count += 1;
+        let won = outcome == OutcomeStatus::Won;
+        let price_mismatch = verizon_price.is_some_and(|p| p != expected_price);
+        price_mismatch_count += usize::from(price_mismatch);
+        match outcome {
+            OutcomeStatus::Won => matched_won_count += 1,
+            OutcomeStatus::Lost => lost_count += 1,
+            _ => review_count += 1,
         }
-        if candidate.winning_customer_id.is_none() {
-            no_winner_count += 1;
-        }
+
+        let awarded_quantity = quantity_col
+            .as_deref()
+            .and_then(|col| row.cells.get(col))
+            .and_then(|raw| raw.trim().replace(',', "").parse::<Decimal>().ok())
+            .filter(|q| q.fract().is_zero())
+            .and_then(|q| q.to_i32())
+            .filter(|&q| q > 0);
+        let quantity = awarded_quantity.unwrap_or(candidate.quantity);
+        let verizon_award_price = verizon_price.or(won.then_some(expected_price));
+        let add_back = candidate.invisible_deduction;
+        // The winner pays their own bid: Verizon's price with the commission added back.
+        let restored_customer_price = won.then_some(customer_price);
 
         let result_id = repository::record_result_in_tx(
             &mut tx,
@@ -351,51 +390,105 @@ pub async fn match_verizon_won_bids(
             verizon_award_price,
             add_back,
             restored_customer_price,
-            OutcomeStatus::Won.as_str(),
+            awarded_quantity,
+            outcome.as_str(),
             now,
             Some(source_file_id),
             admin.user_id,
         )
         .await?;
 
-        if let Some(restored_unit) = restored_customer_price {
-            if restored_unit > Decimal::ZERO {
-                learned_won_prices.push((result_id, candidate.auction_item_id, restored_unit, now));
-            }
-        }
-
-        let qty = Decimal::from(candidate.quantity);
+        let qty = Decimal::from(quantity);
         let extended = restored_customer_price.map(|p| (p * qty).round_dp(2));
-        let vz_ext = verizon_award_price.map(|p| (p * qty).round_dp(2));
-        let margin_ext = (add_back * qty).round_dp(2);
-
-        if let Some(ext) = extended {
-            total_won_value += ext;
+        let margin_ext = won.then(|| (add_back * qty).round_dp(2));
+        if won {
+            learned_won_prices.push((result_id, candidate.auction_item_id, customer_price, now));
+            total_won_value += extended.unwrap_or_default();
+            total_verizon_cost += (verizon_award_price.unwrap_or_default() * qty).round_dp(2);
+            total_deduction_added_back += margin_ext.unwrap_or_default();
         }
-        if let Some(vc) = vz_ext {
-            total_verizon_cost += vc;
-        }
-        total_deduction_added_back += margin_ext;
-        matched_won_count += 1;
 
-        if matched_rows.len() < 250 {
+        if matched_rows.len() < 500 {
             matched_rows.push(MatchedWonRowSummary {
                 row_number: row.row_number,
                 listing_id: raw_listing.to_string(),
                 original_filename: candidate.original_filename.clone(),
-                quantity: candidate.quantity,
+                quantity,
                 winning_customer_id: candidate.winning_customer_id,
                 winning_username: candidate.winning_username.clone(),
-                snapshot_unit_price: candidate.winning_unit_price.map(format_money),
-                expected_verizon_price: candidate.expected_verizon_price.map(format_money),
+                snapshot_unit_price: Some(format_money(customer_price)),
+                expected_verizon_price: Some(format_money(expected_price)),
                 verizon_won_price: verizon_award_price.map(format_money),
                 deduction_added_back: format_money(add_back),
                 restored_customer_price: restored_customer_price.map(format_money),
                 extended_total: extended.map(format_money),
-                margin_total: Some(format_money(margin_ext)),
+                margin_total: margin_ext.map(format_money),
                 price_mismatch,
+                outcome,
             });
         }
+    }
+
+    if seen_items.is_empty() {
+        return Err(AppError::validation_fields(
+            "None of the listings in this file belong to the selected auction",
+            vec![FieldError::with_code(
+                "file",
+                "NO_MATCHING_LISTINGS",
+                "Check that you chose the right auction for this award file",
+            )],
+        ));
+    }
+
+    // Anything we submitted on these sales that Verizon left out was not awarded to us. A result that
+    // is already on record stays, so awards split over several files add up.
+    let already_recorded: HashSet<Uuid> = repository::items_with_results_in_tx(&mut tx, auction_id)
+        .await?
+        .into_iter()
+        .collect();
+    let mut not_awarded_count = 0_usize;
+    for candidate in winner_lookup.values() {
+        let in_sale = candidate
+            .import_id
+            .is_some_and(|id| seen_imports.contains(&id));
+        if !in_sale
+            || candidate.winning_customer_id.is_none()
+            || seen_items.contains(&candidate.auction_item_id)
+            || already_recorded.contains(&candidate.auction_item_id)
+        {
+            continue;
+        }
+        repository::record_result_in_tx(
+            &mut tx,
+            auction_id,
+            candidate.auction_batch_id,
+            candidate.auction_item_id,
+            candidate.winning_customer_id,
+            candidate.winning_bid_item_id,
+            candidate.winning_unit_price,
+            None,
+            candidate.invisible_deduction,
+            None,
+            None,
+            OutcomeStatus::Lost.as_str(),
+            now,
+            Some(source_file_id),
+            admin.user_id,
+        )
+        .await?;
+        not_awarded_count += 1;
+    }
+
+    // One Verizon lot is one sale, so the number in the filename is only meaningful for a single sale.
+    let lot_number = naming::lot_number_from_filename(&safe_name).filter(|_| seen_imports.len() == 1);
+    for import_id in &seen_imports {
+        bidders_repo::record_award_file_in_tx(
+            &mut tx,
+            *import_id,
+            lot_number.as_deref(),
+            source_file_id,
+        )
+        .await?;
     }
 
     if !learned_won_prices.is_empty() {
@@ -422,6 +515,9 @@ pub async fn match_verizon_won_bids(
                 "uploaded_filename": safe_name,
                 "total_uploaded_rows": parsed.rows.len(),
                 "matched_won_count": matched_won_count,
+                "lost_count": lost_count,
+                "not_awarded_count": not_awarded_count,
+                "review_count": review_count,
                 "unmatched_count": unmatched_rows.len(),
                 "price_mismatch_count": price_mismatch_count,
                 "total_won_value": format_money(total_won_value),
@@ -444,6 +540,9 @@ pub async fn match_verizon_won_bids(
         source_file_id,
         total_uploaded_rows: parsed.rows.len(),
         matched_won_count,
+        lost_count,
+        not_awarded_count,
+        review_count,
         unmatched_count: unmatched_rows.len(),
         no_winner_count,
         price_mismatch_count,
@@ -454,6 +553,99 @@ pub async fn match_verizon_won_bids(
         unmatched_rows: unmatched_rows.into_iter().take(200).collect(),
         winners_by_customer,
     })
+}
+
+/// Correct one listing's result, for example after Verizon confirms an unclear award by phone.
+pub async fn edit_outcome(
+    state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
+    result_id: Uuid,
+    payload: EditOutcomeRequest,
+) -> AppResult<()> {
+    let invalid = |field: &str, message: String| {
+        AppError::validation_fields(
+            message.clone(),
+            vec![FieldError::with_code(field, "INVALID_OUTCOME", message)],
+        )
+    };
+    let won = match payload.outcome_status {
+        OutcomeStatus::Won => true,
+        OutcomeStatus::Lost => false,
+        _ => return Err(invalid("outcome_status", "Choose won or lost".to_string())),
+    };
+    if payload.quantity.is_some_and(|q| q <= 0) {
+        return Err(invalid("quantity", "Units must be at least 1".to_string()));
+    }
+    let typed_price = match payload.unit_price.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => Some(parse_positive_offer_price(raw).map_err(|m| invalid("unit_price", m))?),
+    };
+
+    let mut tx = database::begin_tx(&state.db).await?;
+    let current = repository::find_result_for_update(&mut tx, result_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Result was not found or was replaced by a newer one"))?;
+    if won && current.winning_customer_id.is_none() {
+        return Err(invalid("outcome_status", "Nobody bid on this listing".to_string()));
+    }
+    let final_price = typed_price
+        .or(current.final_price)
+        .or(current.winning_bid_amount)
+        .filter(|_| won);
+    let quantity = payload.quantity.or(current.awarded_quantity);
+    // Verizon's cost for a win is the price the bidder pays less our commission.
+    let verizon_price = if won {
+        final_price.map(|p| (p - current.applied_deduction).max(Decimal::ZERO))
+    } else {
+        current.verizon_award_price
+    };
+    let now = Utc::now();
+    let new_id = repository::record_result_in_tx(
+        &mut tx,
+        current.auction_id,
+        current.auction_batch_id,
+        current.auction_item_id,
+        current.winning_customer_id,
+        current.winning_bid_item_id,
+        current.winning_bid_amount,
+        verizon_price,
+        current.applied_deduction,
+        final_price,
+        quantity,
+        payload.outcome_status.as_str(),
+        now,
+        current.source_file_id,
+        admin.user_id,
+    )
+    .await?;
+    if let Some(price) = final_price {
+        crate::modules::pricing::service::learn_from_won_results_in_tx(
+            &mut tx,
+            &[(new_id, current.auction_item_id, price, now)],
+        )
+        .await?;
+    }
+    audit_service::record_in_tx(
+        &mut tx,
+        AuditEvent::new(actions::RESULTS_OUTCOME_EDITED, "auction_item")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(current.auction_item_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "auction_id": current.auction_id,
+                "outcome_status": payload.outcome_status.as_str(),
+                "unit_price": final_price.map(format_money),
+                "quantity": quantity,
+            })),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Paginated list of auction results (admin sees all; customer sees only their own won results).

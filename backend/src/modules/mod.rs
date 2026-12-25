@@ -1,6 +1,7 @@
 pub mod auctions;
 pub mod audit;
 pub mod auth;
+pub mod bidders;
 pub mod bidding;
 pub mod exports;
 pub mod imports;

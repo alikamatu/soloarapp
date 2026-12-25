@@ -426,7 +426,17 @@ function AdminImportsContent() {
 
     return [
       {
+        id: "bid-sheet-xlsx",
+        label: "Bid Sheet for Bidders → Excel (.xlsx)",
+        icon: <FileSpreadsheet className="h-4 w-4" />,
+        onSelect: () =>
+          void safeDownload(() =>
+            importsApi.exportConverted(record.id, "xlsx", "bid_sheet", stem),
+          ),
+      },
+      {
         id: "working-xlsx",
+        dividerBefore: true,
         label: "Convert Working Sheet → Excel (.xlsx)",
         icon: <FileSpreadsheet className="h-4 w-4" />,
         onSelect: () =>

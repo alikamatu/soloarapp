@@ -7,6 +7,8 @@ use uuid::Uuid;
 use crate::api::AppState;
 use crate::config::database::{self, DbTransaction};
 use crate::modules::audit::{actions, service as audit_service, AuditEvent};
+use crate::modules::bidders::{naming, repository as bidders_repo};
+use crate::modules::exports::workbooks::bid_sheet_table;
 use crate::modules::auth::service::sanitize_text;
 use crate::modules::auth::{AuthenticatedUser, ClientContext};
 use crate::shared::{AppError, AppResult, FieldError, FileStorage, PaginationMeta};
@@ -1506,13 +1508,15 @@ pub async fn export_converted_spreadsheet(
     let version = query.version.unwrap_or_default();
 
     let headers = match version {
-        ExportVersion::Working => json_value_to_string_vec(&record.working_headers),
+        ExportVersion::Working | ExportVersion::BidSheet => {
+            json_value_to_string_vec(&record.working_headers)
+        }
         ExportVersion::Original => json_value_to_string_vec(&record.original_headers),
     };
 
     let grid_rows = repository::list_all_import_rows(&state.db, import_id).await?;
     let row_maps: Vec<BTreeMap<String, String>> = match version {
-        ExportVersion::Working => grid_rows
+        ExportVersion::Working | ExportVersion::BidSheet => grid_rows
             .into_iter()
             .filter(|r| !r.is_deleted)
             .map(|r| json_value_to_cell_map(&r.working_data))
@@ -1529,9 +1533,32 @@ pub async fn export_converted_spreadsheet(
         .clone()
         .unwrap_or_else(|| "Inventory".to_string());
 
-    let bytes = tokio::task::spawn_blocking(move || match format {
-        ExportFormat::Csv => export_to_csv(&headers, &row_maps),
-        ExportFormat::Xlsx => export_to_xlsx(&sheet_name, &headers, &row_maps),
+    let sale_code = bidders_repo::find_sale_code(&state.db, import_id)
+        .await?
+        .unwrap_or_else(|| naming::sale_code_from_filename(&record.original_filename));
+    let mapping: ColumnMapping =
+        serde_json::from_value(record.column_mapping.clone()).unwrap_or_default();
+    let tab_name = sale_code.clone();
+
+    let bytes = tokio::task::spawn_blocking(move || {
+        if version == ExportVersion::BidSheet {
+            let rows: Vec<_> = row_maps.into_iter().map(|cells| (cells, None)).collect();
+            let table = bid_sheet_table(
+                &tab_name,
+                &headers,
+                mapping.source_item_id.as_deref().unwrap_or("Listing Id"),
+                mapping.effective_offer_price_column(),
+                &rows,
+            );
+            return match format {
+                ExportFormat::Csv => table.to_csv(),
+                ExportFormat::Xlsx => table.to_xlsx(),
+            };
+        }
+        match format {
+            ExportFormat::Csv => export_to_csv(&headers, &row_maps),
+            ExportFormat::Xlsx => export_to_xlsx(&sheet_name, &headers, &row_maps),
+        }
     })
     .await
     .map_err(|err| AppError::internal(format!("spreadsheet conversion task panicked: {err}")))??;
@@ -1544,6 +1571,7 @@ pub async fn export_converted_spreadsheet(
     let version_suffix = match version {
         ExportVersion::Working => "working",
         ExportVersion::Original => "original",
+        ExportVersion::BidSheet => "bid_sheet",
     };
     let (ext, content_type) = match format {
         ExportFormat::Csv => (
@@ -1555,7 +1583,10 @@ pub async fn export_converted_spreadsheet(
             SpreadsheetFormat::Xlsx.content_type(),
         ),
     };
-    let filename = sanitize_upload_filename(&format!("{stem}_{version_suffix}.{ext}"));
+    let filename = sanitize_upload_filename(&match version {
+        ExportVersion::BidSheet => format!("{sale_code}.{ext}"),
+        _ => format!("{stem}_{version_suffix}.{ext}"),
+    });
 
     let _ = audit_service::record(
         &state.db,

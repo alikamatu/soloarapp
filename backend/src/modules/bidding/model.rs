@@ -181,6 +181,9 @@ pub struct CustomerSubmittedFileRow {
     pub worksheet_name: Option<String>,
     pub customer_id: Uuid,
     pub username: String,
+    pub is_offline: bool,
+    pub source_filename: Option<String>,
+    pub sale_code: Option<String>,
     pub customer_full_name: String,
     pub customer_company_name: Option<String>,
     pub bid_count: i64,
@@ -304,6 +307,8 @@ pub struct CompetingBidRow {
     pub revision_count: i64,
     pub is_current_winner: bool,
     pub is_tie_override: bool,
+    pub rank_amount: Decimal,
+    pub max_rank_amount: Decimal,
     pub price_warning_triggered: bool,
     pub price_warning_acknowledged: bool,
     pub price_warning_details: Option<Value>,
@@ -334,6 +339,7 @@ pub struct AdminAllBidDetailRow {
 /// Sheet metadata row for downloading individual customer files or generating exports.
 #[derive(Debug, Clone, FromRow)]
 pub struct BidSheetMetaRow {
+    pub sale_code: Option<String>,
     pub import_id: Uuid,
     pub auction_id: Uuid,
     pub auction_batch_id: Uuid,
@@ -341,6 +347,15 @@ pub struct BidSheetMetaRow {
     pub worksheet_name: Option<String>,
     pub working_headers: Value,
     pub column_mapping: Value,
+}
+
+impl BidSheetMetaRow {
+    /// Sale code set by an admin, else the one in the uploaded filename.
+    pub fn sale_code(&self) -> String {
+        self.sale_code.clone().unwrap_or_else(|| {
+            crate::modules::bidders::naming::sale_code_from_filename(&self.original_filename)
+        })
+    }
 }
 
 /// Individual customer sheet export row (all listings of a sheet left-joined with one customer's active bids).
@@ -358,12 +373,13 @@ pub struct IndividualCustomerSheetRow {
 }
 
 /// Admin-only invisible unit price deduction rule (`auction_bid_deductions`).
-/// `import_id = None` applies globally across the auction; `Some(import_id)` overrides one Verizon file.
+/// With neither ID set it applies auction-wide; `import_id` targets one Verizon file, `customer_id` one bidder.
 #[derive(Debug, Clone, FromRow)]
 pub struct AuctionBidDeductionRow {
     pub id: Uuid,
     pub auction_id: Uuid,
     pub import_id: Option<Uuid>,
+    pub customer_id: Option<Uuid>,
     pub deduction_amount: Decimal,
     pub notes: Option<String>,
     pub updated_by: Option<Uuid>,

@@ -5,6 +5,7 @@
 pub mod dto;
 pub mod handler;
 pub mod history;
+pub mod invoices;
 pub mod model;
 pub mod repository;
 pub mod routes;

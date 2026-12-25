@@ -199,14 +199,15 @@ struct CustomerAuctionSummaryDbRow {
 
 /// Shared CTE deriving each customer's private outcome per bid item cleanly and accurately.
 const CUSTOMER_HISTORY_CTE: &str = r#"
-WITH auction_has_results AS (
+WITH sale_has_results AS (
     SELECT
-        auction_id,
+        sold.import_id,
         TRUE AS has_posted_results,
-        MAX(result_date) AS latest_result_date
-    FROM auction_results
-    WHERE is_current = TRUE
-    GROUP BY auction_id
+        MAX(res.result_date) AS latest_result_date
+    FROM auction_results res
+    JOIN auction_items sold ON sold.id = res.auction_item_id
+    WHERE res.is_current = TRUE
+    GROUP BY sold.import_id
 ),
 customer_bids AS (
     SELECT
@@ -223,7 +224,11 @@ customer_bids AS (
         ai.grade,
         ai.description,
         ai.raw_row_data,
-        ai.quantity,
+        CASE
+            WHEN ar.outcome_status = 'won' AND ar.winning_customer_id = bi.customer_id
+                THEN COALESCE(ar.awarded_quantity, ai.quantity)
+            ELSE ai.quantity
+        END AS quantity,
         bi.amount AS your_unit_offer,
         bi.status AS bid_status,
         CASE
@@ -234,6 +239,7 @@ customer_bids AS (
         CASE
             WHEN bi.status = 'withdrawn' THEN 'withdrawn'
             WHEN ar.id IS NOT NULL AND ar.outcome_status = 'won' AND ar.winning_customer_id = bi.customer_id THEN 'won'
+            WHEN ar.outcome_status = 'pending' THEN 'pending'
             WHEN ar.id IS NOT NULL AND ar.outcome_status IN ('won', 'lost', 'unsold', 'cancelled') THEN 'not_awarded'
             WHEN COALESCE(ahr.has_posted_results, FALSE) AND a.status IN ('closed', 'archived') THEN 'not_awarded'
             WHEN a.status IN ('closed', 'archived') THEN 'pending'
@@ -254,7 +260,7 @@ customer_bids AS (
     LEFT JOIN auction_results ar
         ON ar.auction_item_id = bi.auction_item_id
        AND ar.is_current = TRUE
-    LEFT JOIN auction_has_results ahr ON ahr.auction_id = bi.auction_id
+    LEFT JOIN sale_has_results ahr ON ahr.import_id = ai.import_id
     WHERE bi.customer_id = "#;
 
 fn parse_outcome_enum(raw: &str) -> CustomerBidOutcome {

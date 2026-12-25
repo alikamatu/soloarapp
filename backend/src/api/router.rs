@@ -21,6 +21,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(modules::users::router())
         .merge(modules::auctions::router())
         .merge(modules::inventory::router())
+        .merge(modules::bidders::router())
         .merge(modules::bidding::router())
         .merge(modules::pricing::router())
         .merge(modules::imports::router())

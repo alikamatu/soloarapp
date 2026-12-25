@@ -88,6 +88,9 @@ pub enum ExportVersion {
     #[default]
     Working,
     Original,
+    /// Clean sheet sent to bidders, named after the sale (`122226-4T.xlsx`).
+    #[serde(rename = "bid_sheet")]
+    BidSheet,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

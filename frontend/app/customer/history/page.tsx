@@ -19,6 +19,7 @@ import {
   formatAuctionDateCompact,
   formatRelativeTime,
 } from "@/components/admin/auctions/auction-ui-helpers";
+import { MyInvoices } from "@/components/customer/my-invoices";
 import { ApiErrorBanner } from "@/components/forms/api-error-banner";
 import { PageHeader } from "@/components/layout/page-header";
 import { SmoothReveal } from "@/components/motion/motion-primitives";
@@ -424,6 +425,8 @@ function CustomerHistoryContent() {
           </div>
         ) : null}
       </SmoothReveal>
+
+      <MyInvoices reloadTick={reloadTick} />
 
       {/* Top View Mode Tabs */}
       <Tabs

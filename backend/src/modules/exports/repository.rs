@@ -269,7 +269,7 @@ const EXPORT_SELECT_COLUMNS: &str = r#"
     e.import_id,
     orig.original_filename AS source_original_filename,
     e.customer_id,
-    cu.username AS customer_username,
+    COALESCE(NULLIF(cbp.short_name, ''), NULLIF(cu.username, ''), split_part(cu.email, '@', 1)) AS customer_username,
     e.export_type,
     e.format,
     e.status,
@@ -306,6 +306,7 @@ pub async fn find_export_by_id(pool: &DbPool, export_id: Uuid) -> AppResult<Opti
         LEFT JOIN imports imp ON imp.id = e.import_id
         LEFT JOIN original_files orig ON orig.id = imp.original_file_id
         LEFT JOIN users cu ON cu.id = e.customer_id
+        LEFT JOIN bidder_profiles cbp ON cbp.customer_id = e.customer_id
         LEFT JOIN users creator ON creator.id = e.created_by
         WHERE e.id = $1
         "#
@@ -347,6 +348,7 @@ pub async fn list_exports(
         LEFT JOIN imports imp ON imp.id = e.import_id
         LEFT JOIN original_files orig ON orig.id = imp.original_file_id
         LEFT JOIN users cu ON cu.id = e.customer_id
+        LEFT JOIN bidder_profiles cbp ON cbp.customer_id = e.customer_id
         LEFT JOIN users creator ON creator.id = e.created_by
         WHERE 1=1
         "#
@@ -482,7 +484,8 @@ pub async fn fetch_all_snapshots_for_export(
     Ok(rows)
 }
 
-/// Fetch the most recent `highest_bid_snapshots` record per `Listing Id` across an auction
+/// Fetch the most recent `highest_bid_snapshots` record per `Listing Id` across an auction,
+/// preferring files made for submission over internal reports
 /// (used when Verizon returns Won Bids without specifying a single export ID).
 pub async fn fetch_latest_snapshots_for_auction(
     pool: &DbPool,
@@ -515,8 +518,12 @@ pub async fn fetch_latest_snapshots_for_auction(
             s.row_snapshot,
             s.created_at
         FROM highest_bid_snapshots s
+        JOIN exports e ON e.id = s.export_id
         WHERE s.auction_id = $1
-        ORDER BY s.auction_item_id, s.created_at DESC
+        ORDER BY
+            s.auction_item_id,
+            (e.export_type IN ('wess_submission', 'verizon_sheet')) DESC,
+            s.created_at DESC
         "#,
     )
     .bind(auction_id)

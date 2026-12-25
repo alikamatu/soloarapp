@@ -9,6 +9,9 @@ use crate::shared::{AppResult, PaginationParams};
 use super::dto::{ListUsersQuery, SortDir, UserSortBy};
 use super::model::{UserRow, UserStatsRow};
 
+/// Offline bidders are managed as bidders, not as accounts.
+const NOT_OFFLINE: &str = " AND NOT EXISTS (SELECT 1 FROM bidder_profiles bp WHERE bp.customer_id = u.id AND bp.is_offline)";
+
 const USER_SELECT_COLUMNS: &str = r#"
     u.id,
     u.username,
@@ -55,6 +58,7 @@ fn escape_like_pattern(input: &str) -> String {
 }
 
 fn push_filters(qb: &mut QueryBuilder<'_, Postgres>, query: &ListUsersQuery) {
+    qb.push(NOT_OFFLINE);
     if let Some(role) = query.role {
         qb.push(" AND r.name = ");
         qb.push_bind(role.as_str().to_string());
@@ -122,7 +126,7 @@ pub async fn list_users(
 }
 
 pub async fn fetch_user_stats(pool: &DbPool) -> AppResult<UserStatsRow> {
-    let row = sqlx::query_as::<_, UserStatsRow>(
+    let row = sqlx::query_as::<_, UserStatsRow>(&format!(
         r#"
         SELECT
             COUNT(*)::BIGINT AS total,
@@ -133,8 +137,9 @@ pub async fn fetch_user_stats(pool: &DbPool) -> AppResult<UserStatsRow> {
             COUNT(*) FILTER (WHERE r.name = 'customer')::BIGINT AS customers
         FROM users u
         INNER JOIN roles r ON r.id = u.role_id
+        WHERE 1 = 1 {NOT_OFFLINE}
         "#,
-    )
+    ))
     .fetch_one(pool)
     .await?;
 

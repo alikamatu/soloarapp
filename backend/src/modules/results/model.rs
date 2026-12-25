@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -66,6 +66,7 @@ pub struct AuctionResultRecordRow {
     pub category: Option<String>,
     pub grade: Option<String>,
     pub description: Option<String>,
+    /// Units awarded by Verizon, else the units offered.
     pub quantity: i32,
     pub raw_row_data: Value,
     pub winning_customer_id: Option<Uuid>,
@@ -95,4 +96,43 @@ pub struct CustomerWinnerSummaryRow {
     pub total_won_value: Decimal,
     pub verizon_cost_total: Decimal,
     pub margin_total: Decimal,
+}
+
+/// Awarded lot as it appears on a bidder's Award Invoice.
+#[derive(Debug, Clone, FromRow)]
+pub struct InvoiceLineRow {
+    pub import_id: Uuid,
+    pub original_filename: String,
+    pub sale_code: Option<String>,
+    pub lot_number: Option<String>,
+    /// Date set by an admin.
+    pub award_date: Option<NaiveDate>,
+    /// Day the award was recorded, in the auction's timezone.
+    pub result_date: NaiveDate,
+    pub customer_id: Uuid,
+    pub bidder: String,
+    pub bill_to_name: String,
+    pub source_item_id: String,
+    pub category: Option<String>,
+    pub grade: Option<String>,
+    pub description: Option<String>,
+    pub quantity: i32,
+    pub unit_price: Decimal,
+    pub raw_row_data: Value,
+}
+
+/// Fields carried over when an admin corrects a result.
+#[derive(Debug, Clone, FromRow)]
+pub struct EditableResultRow {
+    pub auction_id: Uuid,
+    pub auction_batch_id: Uuid,
+    pub auction_item_id: Uuid,
+    pub winning_customer_id: Option<Uuid>,
+    pub winning_bid_item_id: Option<Uuid>,
+    pub winning_bid_amount: Option<Decimal>,
+    pub verizon_award_price: Option<Decimal>,
+    pub applied_deduction: Decimal,
+    pub final_price: Option<Decimal>,
+    pub awarded_quantity: Option<i32>,
+    pub source_file_id: Option<Uuid>,
 }

@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 
 import { formatAuctionDateTime } from "@/components/admin/auctions/auction-ui-helpers";
+import { AwardInvoicesPanel } from "@/components/admin/results/award-invoices-panel";
+import { EditOutcomeDialog } from "@/components/admin/results/edit-outcome-dialog";
 import { ApiErrorBanner } from "@/components/forms/api-error-banner";
 import { FormField } from "@/components/forms/form-field";
 import { PageHeader } from "@/components/layout/page-header";
@@ -39,6 +41,7 @@ import type {
   CustomerWinnerSummary,
   ExportRecord,
   MatchVerizonWonResult,
+  OutcomeStatus,
 } from "@/types/domain";
 
 function formatUsd(raw: string | number | null | undefined): string {
@@ -52,6 +55,17 @@ function formatUsd(raw: string | number | null | undefined): string {
     maximumFractionDigits: 2,
   }).format(num);
 }
+
+const OUTCOME_BADGES: Partial<
+  Record<
+    OutcomeStatus,
+    { label: string; variant: "success" | "secondary" | "warning" }
+  >
+> = {
+  won: { label: "Won", variant: "success" },
+  lost: { label: "Lost", variant: "secondary" },
+  pending: { label: "Needs review", variant: "warning" },
+};
 
 function AdminResultsConsole() {
   const searchParams = useSearchParams();
@@ -87,6 +101,11 @@ function AdminResultsConsole() {
   const [searchInput, setSearchInput] = React.useState("");
   const [debouncedSearch, setDebouncedSearch] = React.useState("");
   const [customerFilter, setCustomerFilter] = React.useState("");
+  const [outcomeFilter, setOutcomeFilter] = React.useState<OutcomeStatus | "">(
+    "won",
+  );
+  const [editingResult, setEditingResult] =
+    React.useState<AuctionResultRecord | null>(null);
   const [resultsError, setResultsError] = React.useState<unknown>(null);
   const [reloadTick, setReloadTick] = React.useState(0);
   const [winnersResolvedKey, setWinnersResolvedKey] = React.useState("");
@@ -99,7 +118,7 @@ function AdminResultsConsole() {
     Boolean(winnersRequestKey) && winnersResolvedKey !== winnersRequestKey;
 
   const resultsRequestKey = selectedAuctionId
-    ? `${selectedAuctionId}:${customerFilter}:${debouncedSearch}:${page}:${reloadTick}`
+    ? `${selectedAuctionId}:${customerFilter}:${outcomeFilter}:${debouncedSearch}:${page}:${reloadTick}`
     : "";
   const isLoadingResults =
     Boolean(resultsRequestKey) && resultsResolvedKey !== resultsRequestKey;
@@ -141,7 +160,6 @@ function AdminResultsConsole() {
       .list(
         {
           auction_id: selectedAuctionId,
-          export_type: "aggregated_highest",
           per_page: 50,
         },
         controller.signal,
@@ -180,6 +198,7 @@ function AdminResultsConsole() {
         {
           auction_id: selectedAuctionId,
           customer_id: customerFilter || undefined,
+          outcome_status: outcomeFilter,
           search: debouncedSearch || undefined,
           page,
           per_page: 50,
@@ -200,7 +219,14 @@ function AdminResultsConsole() {
         if (!controller.signal.aborted) setResultsResolvedKey(requestKey);
       });
     return () => controller.abort();
-  }, [selectedAuctionId, customerFilter, debouncedSearch, page, resultsRequestKey]);
+  }, [
+    selectedAuctionId,
+    customerFilter,
+    outcomeFilter,
+    debouncedSearch,
+    page,
+    resultsRequestKey,
+  ]);
 
   async function handleMatchWonBids(event: React.FormEvent) {
     event.preventDefault();
@@ -308,7 +334,7 @@ function AdminResultsConsole() {
 
         {matchError ? <ApiErrorBanner error={matchError} /> : null}
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <FormField id="results-auction" label="Target Auction" required>
             <Select
               id="results-auction"
@@ -396,13 +422,37 @@ function AdminResultsConsole() {
               </Badge>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="bg-muted p-2.5">
                 <p className="text-[10px] uppercase text-muted-foreground">
                   Matched Won
                 </p>
                 <p className="mt-0.5 text-base font-bold tabular-nums text-success">
                   {lastMatch.matched_won_count}
+                </p>
+              </div>
+              <div className="bg-muted p-2.5">
+                <p className="text-[10px] uppercase text-muted-foreground">
+                  Lost to a higher bid
+                </p>
+                <p className="mt-0.5 text-base font-bold tabular-nums text-foreground">
+                  {lastMatch.lost_count}
+                </p>
+              </div>
+              <div className="bg-muted p-2.5">
+                <p className="text-[10px] uppercase text-muted-foreground">
+                  Newly missing from file
+                </p>
+                <p className="mt-0.5 text-base font-bold tabular-nums text-foreground">
+                  {lastMatch.not_awarded_count}
+                </p>
+              </div>
+              <div className="bg-muted p-2.5">
+                <p className="text-[10px] uppercase text-muted-foreground">
+                  Needs review
+                </p>
+                <p className="mt-0.5 text-base font-bold tabular-nums text-warning">
+                  {lastMatch.review_count}
                 </p>
               </div>
               <div className="bg-muted p-2.5">
@@ -415,7 +465,7 @@ function AdminResultsConsole() {
               </div>
               <div className="bg-muted p-2.5">
                 <p className="text-[10px] uppercase text-muted-foreground">
-                  Deduction Added Back
+                  Commission Added Back
                 </p>
                 <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-success">
                   +{formatUsd(lastMatch.total_deduction_added_back)}
@@ -423,18 +473,10 @@ function AdminResultsConsole() {
               </div>
               <div className="bg-muted p-2.5">
                 <p className="text-[10px] uppercase text-muted-foreground">
-                  Customer Restored Total
+                  Bidders Pay
                 </p>
                 <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-primary">
                   {formatUsd(lastMatch.total_won_value)}
-                </p>
-              </div>
-              <div className="bg-muted p-2.5">
-                <p className="text-[10px] uppercase text-muted-foreground">
-                  Price Mismatches
-                </p>
-                <p className="mt-0.5 text-base font-bold tabular-nums text-warning">
-                  {lastMatch.price_mismatch_count}
                 </p>
               </div>
               <div className="bg-muted p-2.5">
@@ -446,6 +488,21 @@ function AdminResultsConsole() {
                 </p>
               </div>
             </div>
+
+            {lastMatch.review_count > 0 ? (
+              <Alert variant="warning">
+                <AlertTitle className="flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4" />
+                  <span>
+                    {lastMatch.review_count} lot(s) came back below your price
+                  </span>
+                </AlertTitle>
+                <AlertDescription>
+                  Filter the list below by “Needs review” and mark each one won
+                  or lost.
+                </AlertDescription>
+              </Alert>
+            ) : null}
 
             {lastMatch.unmatched_rows.length > 0 ? (
               <Alert variant="warning">
@@ -495,7 +552,7 @@ function AdminResultsConsole() {
         <SmoothReveal
           isLoading={isLoadingWinners}
           skeleton={
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
               <Skeleton className="h-32 w-full" />
               <Skeleton className="h-32 w-full" />
               <Skeleton className="h-32 w-full" />
@@ -509,7 +566,7 @@ function AdminResultsConsole() {
               description="Upload Verizon's returned Won-Bids sheet above to automatically map every won Listing Id to its winning customer."
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
               {winners.map((w) => {
                 const isSelected = customerFilter === w.customer_id;
                 return (
@@ -522,14 +579,14 @@ function AdminResultsConsole() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate font-mono text-sm font-bold text-foreground">
-                          @{w.username}
+                          {w.username}
                         </p>
                         <p className="truncate text-xs text-muted-foreground">
                           {w.full_name}
                           {w.company_name ? ` · ${w.company_name}` : ""}
                         </p>
                         <p className="truncate text-[11px] text-muted-foreground">
-                          {w.email}
+                          {w.email || "Offline bidder"}
                         </p>
                       </div>
                       <Badge variant="success">{w.won_listings} won</Badge>
@@ -554,7 +611,7 @@ function AdminResultsConsole() {
                       </div>
                       <div>
                         <p className="text-[10px] uppercase text-muted-foreground">
-                          Spread Added
+                          Commission
                         </p>
                         <p className="mt-0.5 font-mono font-semibold tabular-nums text-success">
                           +{formatUsd(w.margin_total)}
@@ -617,27 +674,52 @@ function AdminResultsConsole() {
         </SmoothReveal>
       </section>
 
-      {/* Persisted Won Listings Table */}
+      {selectedAuctionId ? (
+        <AwardInvoicesPanel
+          auctionId={selectedAuctionId}
+          reloadTick={reloadTick}
+        />
+      ) : null}
+
+      {/* Persisted Results Table */}
       <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold tracking-[-0.015em] text-foreground">
-              Matched Won Listings
+              Results by Lot
             </h2>
             <p className="text-xs text-muted-foreground">
-              Every won Listing Id matched back to its individual winning
-              customer.
+              Every lot matched back to its bidder. Edit a lot to correct its
+              result.
             </p>
           </div>
-          <div className="w-full sm:w-72">
-            <Input
-              value={searchInput}
-              sanitizer="search"
-              clearable
-              leftAddon={<Search className="h-3.5 w-3.5" />}
-              placeholder="Search Listing Id, username, description…"
-              onValueChange={setSearchInput}
-            />
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <div className="w-full sm:w-44">
+              <Select
+                value={outcomeFilter}
+                ariaLabel="Filter by result"
+                options={[
+                  { value: "won", label: "Won" },
+                  { value: "lost", label: "Lost" },
+                  { value: "pending", label: "Needs review" },
+                  { value: "", label: "All results" },
+                ]}
+                onValueChange={(next) => {
+                  setOutcomeFilter(next as OutcomeStatus | "");
+                  setPage(1);
+                }}
+              />
+            </div>
+            <div className="w-full sm:w-72">
+              <Input
+                value={searchInput}
+                sanitizer="search"
+                clearable
+                leftAddon={<Search className="h-3.5 w-3.5" />}
+                placeholder="Search Listing Id, username, description…"
+                onValueChange={setSearchInput}
+              />
+            </div>
           </div>
         </div>
 
@@ -659,14 +741,16 @@ function AdminResultsConsole() {
                 <th className="px-3 py-3">Description</th>
                 <th className="px-3 py-3">Disp.</th>
                 <th className="px-3 py-3 text-right">Qty</th>
-                <th className="px-3 py-3">Winning Customer</th>
+                <th className="px-3 py-3">Result</th>
+                <th className="px-3 py-3">Bidder</th>
                 <th className="px-3 py-3 text-right">Verizon Award</th>
                 <th className="px-3 py-3 text-right">Added Back</th>
                 <th className="bg-primary-soft px-3 py-3 text-right text-primary">
                   Customer Price
                 </th>
                 <th className="px-3 py-3 text-right">Customer Total</th>
-                <th className="px-3 py-3 text-right">Margin</th>
+                <th className="px-3 py-3 text-right">Commission</th>
+                <th className="px-3 py-3" aria-label="Edit" />
               </tr>
             </thead>
             <tbody>
@@ -694,10 +778,21 @@ function AdminResultsConsole() {
                     {row.quantity}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">
+                    <Badge
+                      variant={
+                        OUTCOME_BADGES[row.outcome_status]?.variant ??
+                        "secondary"
+                      }
+                    >
+                      {OUTCOME_BADGES[row.outcome_status]?.label ??
+                        row.outcome_status}
+                    </Badge>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
                     {row.winning_username ? (
                       <div>
                         <p className="font-mono font-semibold text-primary">
-                          @{row.winning_username}
+                          {row.winning_username}
                         </p>
                         {row.winning_full_name ? (
                           <p className="text-[10px] text-muted-foreground">
@@ -710,7 +805,7 @@ function AdminResultsConsole() {
                     )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums text-muted-foreground">
-                    {formatUsd(row.verizon_award_price ?? row.final_price)}
+                    {formatUsd(row.verizon_award_price)}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums text-success">
                     {row.applied_deduction &&
@@ -729,12 +824,30 @@ function AdminResultsConsole() {
                       ? `+${formatUsd(row.margin_total)}`
                       : "—"}
                   </td>
+                  <td className="px-3 py-1.5 text-right">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!row.winning_customer_id}
+                      aria-label={`Edit result for ${row.source_item_id}`}
+                      onClick={() => setEditingResult(row)}
+                    >
+                      Edit
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </DataTableShell>
       </section>
+
+      <EditOutcomeDialog
+        result={editingResult}
+        onClose={() => setEditingResult(null)}
+        onSaved={() => setReloadTick((t) => t + 1)}
+      />
     </div>
   );
 }

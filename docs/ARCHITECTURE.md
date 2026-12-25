@@ -47,7 +47,7 @@ Each domain module under `backend/src/modules/<domain>/` follows a strict layere
 | `model.rs` | Database row entities (`sqlx::FromRow`) and domain enums. |
 | `dto.rs` | Strongly typed request/response DTOs (`serde`, `utoipa::ToSchema`). |
 
-Active implemented modules: `auth`, `users`, `auctions` (includes `analytics.rs`), `inventory`, `imports` (includes `parser.rs`), `bidding`, `pricing`, `exports` (includes `generator.rs`), `results` (includes `history.rs`), and `audit`. Reserved placeholder routers (`notifications`, `reports`) exist in the module tree for future milestones.
+Active implemented modules: `auth`, `users`, `auctions` (includes `analytics.rs`), `inventory`, `imports` (includes `parser.rs`), `bidding`, `bidders` (offline bidders, names, sale details; includes `naming.rs`), `pricing`, `exports` (includes `generator.rs` and `workbooks.rs`), `results` (includes `history.rs` and `invoices.rs`), and `audit`. Reserved placeholder routers (`notifications`, `reports`) exist in the module tree for future milestones.
 
 ### 2.3 HTTP Middleware Pipeline (`backend/src/api/middleware.rs`)
 Requests flow through the following Tower / Axum middleware stack (outermost to innermost):
@@ -102,6 +102,7 @@ All schema changes live in `backend/migrations/` as paired reversible `.up.sql` 
 | 11 | `bid_price_deductions` | Creates `auction_bid_deductions`; adds invisible deduction & add-back columns to `highest_bid_snapshots` and `auction_results`. |
 | 12 | `audit_logs_query_indexes` | Adds composite and GIN/trigram indexes on `audit_logs` for sub-50ms filtering, search, and category aggregations. |
 | 13 | `pricing_guard_config_and_tiers` | Extends `pricing_thresholds`, `price_observations`, and `price_profiles` for 3-tier matching (`sku_grade`, `desc_grade`, `category_grade`), typo detection multipliers, and observation exclusion. |
+| 14 | `offline_bidders_wess_and_award_invoices` | Creates `bidder_profiles`, `sale_details`, and the `ranked_active_bids` view; adds per-bidder deductions, the winner rule, hand-set Verizon prices, awarded quantities, and new export types. |
 
 ---
 
@@ -124,7 +125,7 @@ No AI/ML black boxes are used; every warning is deterministic, explainable, and 
    - Administrators can inspect observations, exclude anomalies (`PATCH /api/v1/pricing/observations/{id}/exclude`), adjust thresholds, or trigger a full recalculation (`POST /api/v1/pricing/recalculate`) from `/admin/settings`.
 
 ### 4.2 Invisible Margin Deductions & Add-Back (`backend/src/modules/bidding/`, `exports/`, `results/`)
-1. **Precedence:** A per-file deduction (`import_id IS NOT NULL`) overrides the auction-wide default deduction (`import_id IS NULL`).
+1. **Precedence:** A hand-set Verizon price comes first, then the bidder's deduction (`customer_id` set), the file's (`import_id` set), and the auction-wide amount (neither set).
 2. **Option A Safety Skip Rule:**
    - If `highest_bid > deduction_amount`:
      - `applied_deduction = deduction_amount`

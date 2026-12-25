@@ -247,12 +247,14 @@ export const importsApi = {
   exportConverted: (
     id: string,
     format: "xlsx" | "csv",
-    version: "working" | "original",
+    version: "working" | "original" | "bid_sheet",
     fallbackStem: string,
   ) =>
     triggerAuthenticatedDownload(
       `/imports/${id}/export`,
-      `${fallbackStem}_${version}.${format}`,
+      version === "bid_sheet"
+        ? `${fallbackStem}.${format}`
+        : `${fallbackStem}_${version}.${format}`,
       { format, version },
     ),
 

@@ -208,6 +208,10 @@ pub struct CustomerSubmittedFileResponse {
     pub worksheet_name: Option<String>,
     pub customer_id: Uuid,
     pub username: String,
+    /// Bidder without a login whose bids arrive by spreadsheet.
+    pub is_offline: bool,
+    /// Name of the last spreadsheet uploaded for this bidder, if any.
+    pub source_filename: Option<String>,
     pub customer_full_name: String,
     pub customer_company_name: Option<String>,
     pub bid_count: i64,
@@ -359,7 +363,7 @@ pub struct AdminAggregatedBidResponse {
     pub deduction_amount: String,
     /// Rule amount before Option A skip guard.
     pub configured_deduction: String,
-    /// `"per_file"`, `"global"`, or `"none"`.
+    /// `"manual"`, `"per_customer"`, `"per_file"`, `"global"`, or `"none"`.
     pub deduction_scope: String,
     /// Net Unit Offer Price sent to Verizon (`winning_unit_price - deduction_amount`).
     pub adjusted_unit_price: Option<String>,
@@ -406,6 +410,15 @@ pub struct CompetingBidResponse {
 pub struct TieOverrideRequest {
     pub selected_bid_item_id: Uuid,
     pub reason: Option<String>,
+    /// Award the listing to a bid that is not the leading one.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Hand-edited Verizon price for one listing (`None`/blank returns to the commission rule).
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SubmissionPriceRequest {
+    pub unit_price: Option<String>,
 }
 
 /// Admin preview of one customer's bid sheet for a Verizon file.
@@ -431,6 +444,22 @@ pub struct FileDeductionInput {
     pub deduction_amount: Option<String>,
 }
 
+/// Per-bidder commission input. Blank removes the bidder's own rule.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CustomerDeductionInput {
+    pub customer_id: Uuid,
+    pub deduction_amount: Option<String>,
+}
+
+/// One bidder's commission rule in an auction.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BidderDeductionResponse {
+    pub customer_id: Uuid,
+    pub label: String,
+    pub is_offline: bool,
+    pub override_amount: Option<String>,
+}
+
 /// Save Global (All Aggregation) and/or Per-File invisible unit price deductions for an auction.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdateAuctionDeductionsRequest {
@@ -438,6 +467,10 @@ pub struct UpdateAuctionDeductionsRequest {
     pub global_deduction: Option<String>,
     #[serde(default)]
     pub file_deductions: Vec<FileDeductionInput>,
+    /// Per-bidder commission; takes precedence over file and global amounts. Omit to leave unchanged.
+    pub customer_deductions: Option<Vec<CustomerDeductionInput>>,
+    /// `highest_bid` or `highest_after_commission`. Omit to leave unchanged.
+    pub winner_rule: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -461,4 +494,8 @@ pub struct AuctionDeductionsResponse {
     pub notes: Option<String>,
     pub updated_at: Option<DateTime<Utc>>,
     pub files: Vec<FileDeductionResponse>,
+    pub bidders: Vec<BidderDeductionResponse>,
+    pub winner_rule: String,
+    /// Listings that would go to a different bidder under the other winner rule.
+    pub winner_rule_affected_lots: i64,
 }

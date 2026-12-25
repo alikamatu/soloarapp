@@ -522,6 +522,8 @@ export interface CustomerSubmittedFile {
   total_offer_value: string;
   last_submitted_at: string;
   has_locked_bids: boolean;
+  is_offline: boolean;
+  source_filename: string | null;
 }
 
 export interface MyBidItem {
@@ -577,7 +579,7 @@ export interface AdminBidSheetSummary {
   deduction_skipped_count: number;
   configured_deduction: string | null;
   effective_deduction: string;
-  deduction_scope: "per_file" | "global" | "none" | string;
+  deduction_scope: DeductionScope;
 }
 
 export interface AdminAuctionBidOverview {
@@ -621,7 +623,7 @@ export interface AdminAggregatedBid {
   extended_total: string | null;
   deduction_amount: string;
   configured_deduction: string;
-  deduction_scope: "per_file" | "global" | "none" | string;
+  deduction_scope: DeductionScope;
   adjusted_unit_price: string | null;
   adjusted_extended_total: string | null;
   margin_total: string | null;
@@ -638,13 +640,31 @@ export interface AdminAggregatedBid {
   price_warning_summary?: string | null;
 }
 
+/** Which rule set the commission: a hand-edited price, the bidder, the file, or the auction. */
+export type DeductionScope =
+  | "manual"
+  | "per_customer"
+  | "per_file"
+  | "global"
+  | "none";
+
+/** `highest_bid` ranks original bids; `highest_after_commission` ranks what reaches Verizon. */
+export type WinnerRule = "highest_bid" | "highest_after_commission";
+
+export interface BidderDeduction {
+  customer_id: string;
+  label: string;
+  is_offline: boolean;
+  override_amount: string | null;
+}
+
 export interface FileDeduction {
   import_id: string;
   original_filename: string;
   original_stem: string;
   override_amount: string | null;
   effective_amount: string;
-  scope: "per_file" | "global" | "none" | string;
+  scope: DeductionScope;
   updated_at: string | null;
 }
 
@@ -654,6 +674,79 @@ export interface AuctionDeductions {
   notes: string | null;
   updated_at: string | null;
   files: FileDeduction[];
+  bidders: BidderDeduction[];
+  winner_rule: WinnerRule;
+  winner_rule_affected_lots: number;
+}
+
+/** A customer as they are named on bid files and Award Invoices. */
+export interface Bidder {
+  customer_id: string;
+  label: string;
+  short_name: string | null;
+  bill_to_name: string;
+  username: string | null;
+  email: string | null;
+  is_offline: boolean;
+}
+
+export interface OfflineBidIssue {
+  row_number: number;
+  listing_id: string | null;
+  raw_value: string | null;
+  message: string;
+}
+
+export interface OfflineBidPreview {
+  filename: string;
+  import_id: string | null;
+  sale_code: string | null;
+  customer_id: string | null;
+  bidder_match: "exact" | "similar" | "none";
+  suggested_name: string | null;
+  header_position: "first_row" | "moved" | "missing";
+  matched_lots: number;
+  priced_lots: number;
+  price_warning_count: number;
+  total_offer_value: string;
+  existing_bid_count: number;
+  issues: OfflineBidIssue[];
+}
+
+export interface OfflineBidUploadResult {
+  import_id: string;
+  sale_code: string;
+  customer_id: string;
+  bidder: string;
+  filename: string;
+  added: number;
+  changed: number;
+  unchanged: number;
+  removed: number;
+  price_warning_count: number;
+  issues: OfflineBidIssue[];
+}
+
+export interface SaleDetails {
+  import_id: string;
+  original_filename: string;
+  sale_code: string;
+  lot_number: string | null;
+  award_date: string | null;
+}
+
+export interface AwardInvoice {
+  import_id: string;
+  customer_id: string;
+  bidder: string;
+  bill_to_name: string;
+  sale_code: string;
+  lot_number: string | null;
+  award_date: string;
+  filename: string;
+  line_count: number;
+  total_units: number;
+  total_amount: string;
 }
 
 export interface CompetingBid {
@@ -690,7 +783,9 @@ export interface AdminCustomerSheetPreviewRow {
 export type ExportType =
   | "aggregated_highest"
   | "individual_customer"
-  | "all_bids_detail";
+  | "all_bids_detail"
+  | "wess_submission"
+  | "verizon_sheet";
 
 export type ExportFileFormat = "xlsx" | "csv";
 
@@ -788,6 +883,7 @@ export interface MatchedWonRowSummary {
   extended_total: string | null;
   margin_total: string | null;
   price_mismatch: boolean;
+  outcome: OutcomeStatus;
 }
 
 export interface UnmatchedWonRow {
@@ -819,6 +915,9 @@ export interface MatchVerizonWonResult {
   unmatched_count: number;
   no_winner_count: number;
   price_mismatch_count: number;
+  lost_count: number;
+  not_awarded_count: number;
+  review_count: number;
   total_won_value: string;
   total_verizon_cost: string;
   total_deduction_added_back: string;

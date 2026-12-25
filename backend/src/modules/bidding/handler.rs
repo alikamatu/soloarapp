@@ -19,7 +19,7 @@ use super::dto::{
     BidRevisionResponse, BidSheetGridRowResponse, BidSheetRowsQuery, BidSubmissionResponse,
     CompetingBidResponse, CustomerSubmittedFileResponse, DownloadBidFileQuery,
     ImportCustomerPricesResponse, MyBidItemResponse, MyBidsQuery, SaveDraftsRequest,
-    SaveDraftsResponse, SubmitBulkBidsRequest, SubmitSheetBidsRequest, TieOverrideRequest,
+    SaveDraftsResponse, SubmissionPriceRequest, SubmitBulkBidsRequest, SubmitSheetBidsRequest, TieOverrideRequest,
     UpdateAuctionDeductionsRequest,
 };
 use super::service;
@@ -453,6 +453,44 @@ pub async fn set_tie_override(
 ) -> AppResult<ApiResponse<Vec<CompetingBidResponse>>> {
     let data = service::set_tie_override(&state, &ctx, &admin, auction_item_id, payload).await?;
     Ok(ok(data))
+}
+
+/// Return a listing to automatic winner selection.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/bid-items/{auction_item_id}/tie-override",
+    tag = "bidding",
+    params(("auction_item_id" = Uuid, Path, description = "Auction Item ID")),
+    responses((status = 200, description = "Override removed", body = [CompetingBidResponse]))
+)]
+pub async fn clear_tie_override(
+    State(state): State<AppState>,
+    RequireAdmin(admin): RequireAdmin,
+    ctx: ClientContext,
+    ApiPath(auction_item_id): ApiPath<Uuid>,
+) -> AppResult<ApiResponse<Vec<CompetingBidResponse>>> {
+    let data = service::clear_tie_override(&state, &ctx, &admin, auction_item_id).await?;
+    Ok(ok(data))
+}
+
+/// Hand-edit the price sent to Verizon for one listing.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/bid-items/{auction_item_id}/submission-price",
+    tag = "bidding",
+    params(("auction_item_id" = Uuid, Path, description = "Auction Item ID")),
+    request_body = SubmissionPriceRequest,
+    responses((status = 200, description = "Verizon price saved", body = MessageResponse))
+)]
+pub async fn set_submission_price(
+    State(state): State<AppState>,
+    RequireAdmin(admin): RequireAdmin,
+    ctx: ClientContext,
+    ApiPath(auction_item_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<SubmissionPriceRequest>,
+) -> AppResult<ApiResponse<MessageResponse>> {
+    service::set_submission_price(&state, &ctx, &admin, auction_item_id, payload).await?;
+    Ok(ok(MessageResponse::new("Verizon price saved")))
 }
 
 /// Admin fetch of active invisible Global & Per-File unit price deductions for an auction.

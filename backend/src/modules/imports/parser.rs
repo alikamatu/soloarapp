@@ -323,10 +323,13 @@ fn parse_csv_bytes(bytes: &[u8]) -> AppResult<ParsedSpreadsheet> {
         let mut cells = BTreeMap::new();
         let mut has_any_value = false;
         for (col_idx, header) in headers.iter().enumerate() {
-            let val = record
+            let mut val = record
                 .get(col_idx)
                 .map(|v| sanitize_cell_text(v, 2000))
                 .unwrap_or_default();
+            if matches!(normalize_header_key(header).as_str(), "quantity" | "qty") {
+                val = strip_zero_decimals(&val).to_string();
+            }
             if !val.is_empty() {
                 has_any_value = true;
             }
@@ -543,6 +546,213 @@ fn parse_excel_bytes(
     })
 }
 
+/// One lot line read from a bidder's returned spreadsheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReturnedBidLine {
+    /// 1-based row number as shown in Excel.
+    pub row_number: i32,
+    pub listing_id: String,
+    pub raw_price: String,
+}
+
+/// Where the header row was found in a returned bid spreadsheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderPosition {
+    FirstRow,
+    /// Bidders sometimes sort the sheet, which carries the header into the data.
+    Moved,
+    /// No header at all; the standard 7-column order was assumed.
+    Missing,
+}
+
+impl HeaderPosition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FirstRow => "first_row",
+            Self::Moved => "moved",
+            Self::Missing => "missing",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ReturnedBidSheet {
+    pub header_position: HeaderPosition,
+    pub lines: Vec<ReturnedBidLine>,
+}
+
+const LISTING_HEADER_KEYS: &[&str] = &["listing_id", "listingid", "source_item_id", "item_id"];
+const OFFER_HEADER_KEYS: &[&str] = &[
+    "unit_offer_price",
+    "offer_price",
+    "unit_bid_price",
+    "bid_price",
+    "unit_bid",
+    "unit_price",
+    "offer",
+    "bid",
+    "price",
+];
+
+fn read_raw_sheets(bytes: &[u8], format: SpreadsheetFormat) -> AppResult<Vec<Vec<Vec<String>>>> {
+    let unreadable = |detail: String| {
+        AppError::validation_fields(
+            format!("Unable to read the spreadsheet: {detail}"),
+            vec![FieldError::with_code(
+                "file",
+                "UNREADABLE_FILE",
+                "Upload a valid, unencrypted .xlsx, .xls, or .csv file",
+            )],
+        )
+    };
+
+    if format == SpreadsheetFormat::Csv {
+        let payload = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+        let mut reader = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .flexible(true)
+            .from_reader(payload);
+        let mut rows = Vec::new();
+        for record in reader.records().take(MAX_SPREADSHEET_ROWS + 1) {
+            let record = record.map_err(|err| unreadable(err.to_string()))?;
+            rows.push(record.iter().map(|v| sanitize_cell_text(v, 2000)).collect());
+        }
+        return Ok(vec![rows]);
+    }
+
+    let mut workbook = open_workbook_auto_from_rs(Cursor::new(bytes))
+        .map_err(|err| unreadable(err.to_string()))?;
+    let mut sheets = Vec::new();
+    for name in workbook.sheet_names() {
+        let range = workbook
+            .worksheet_range(&name)
+            .map_err(|err| unreadable(err.to_string()))?;
+        // Ranges start at the first used cell; pad so row numbers and columns match Excel.
+        let (first_row, first_col) = range.start().unwrap_or((0, 0));
+        let mut rows: Vec<Vec<String>> = vec![Vec::new(); first_row as usize];
+        for raw in range.rows().take(MAX_SPREADSHEET_ROWS + 1) {
+            let mut row = vec![String::new(); first_col as usize];
+            row.extend(raw.iter().map(format_calamine_cell));
+            rows.push(row);
+        }
+        sheets.push(rows);
+    }
+    Ok(sheets)
+}
+
+/// Read `Listing Id` + `Unit Offer Price` from a bid sheet a bidder sent back.
+///
+/// Tolerates what bidders really return: extra worksheets, a header sorted into the middle or bottom
+/// of the data, or no header at all. `listing_header` / `offer_header` are the names used by the sheet
+/// that was distributed and win over the common fallbacks.
+pub fn parse_returned_bid_sheet(
+    bytes: &[u8],
+    format: SpreadsheetFormat,
+    listing_header: Option<&str>,
+    offer_header: Option<&str>,
+) -> AppResult<ReturnedBidSheet> {
+    let find_column = |keys: &[String], preferred: Option<&str>, fallbacks: &[&str]| {
+        preferred
+            .map(normalize_header_key)
+            .and_then(|want| keys.iter().position(|k| *k == want))
+            .or_else(|| {
+                fallbacks
+                    .iter()
+                    .find_map(|fb| keys.iter().position(|k| k == fb))
+            })
+    };
+
+    let mut listing_without_price = false;
+    for rows in read_raw_sheets(bytes, format)? {
+        if rows.len() > MAX_SPREADSHEET_ROWS {
+            return Err(AppError::validation_fields(
+                format!("Spreadsheet exceeds the maximum of {MAX_SPREADSHEET_ROWS} rows"),
+                vec![FieldError::with_code(
+                    "file",
+                    "TOO_MANY_ROWS",
+                    "Upload one sale per file",
+                )],
+            ));
+        }
+        let first_used = rows.iter().position(|r| r.iter().any(|c| !c.is_empty()));
+        let mut header: Option<(usize, usize, usize)> = None;
+        for (idx, row) in rows.iter().enumerate() {
+            let keys: Vec<String> = row.iter().map(|c| normalize_header_key(c)).collect();
+            if let Some(listing_col) = find_column(&keys, listing_header, LISTING_HEADER_KEYS) {
+                match find_column(&keys, offer_header, OFFER_HEADER_KEYS) {
+                    Some(price_col) => {
+                        header = Some((idx, listing_col, price_col));
+                        break;
+                    }
+                    None => listing_without_price = true,
+                }
+            }
+        }
+
+        let (header_position, header_idx, listing_col, price_col) = match header {
+            Some((idx, l, p)) if Some(idx) == first_used => {
+                (HeaderPosition::FirstRow, Some(idx), l, p)
+            }
+            Some((idx, l, p)) => (HeaderPosition::Moved, Some(idx), l, p),
+            None if listing_without_price => continue,
+            None => (HeaderPosition::Missing, None, 0, 6),
+        };
+
+        let lines: Vec<ReturnedBidLine> = rows
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| Some(*idx) != header_idx)
+            .filter_map(|(idx, row)| {
+                let cell = |col: usize| row.get(col).map(|c| c.trim()).unwrap_or("").to_string();
+                let (listing_id, raw_price) = (cell(listing_col), cell(price_col));
+                if listing_id.is_empty() && raw_price.is_empty() {
+                    return None;
+                }
+                Some(ReturnedBidLine {
+                    row_number: idx as i32 + 1,
+                    listing_id,
+                    raw_price,
+                })
+            })
+            .collect();
+
+        // Without a header, only trust the standard layout when the first column really holds lot numbers.
+        let numeric = lines
+            .iter()
+            .filter(|l| !l.listing_id.is_empty() && l.listing_id.chars().all(|c| c.is_ascii_digit()))
+            .count();
+        if header_position == HeaderPosition::Missing && numeric * 2 < lines.len().max(1) {
+            continue;
+        }
+        if !lines.is_empty() {
+            return Ok(ReturnedBidSheet {
+                header_position,
+                lines,
+            });
+        }
+    }
+
+    Err(if listing_without_price {
+        AppError::validation_fields(
+            "Uploaded file is missing a 'Unit Offer Price' column",
+            vec![FieldError::with_code(
+                "file",
+                "MISSING_OFFER_PRICE_COLUMN",
+                "Keep the 'Unit Offer Price' header with your entered prices",
+            )],
+        )
+    } else {
+        AppError::validation_fields(
+            "Uploaded file is missing a 'Listing Id' column",
+            vec![FieldError::with_code(
+                "file",
+                "MISSING_LISTING_ID_COLUMN",
+                "Keep the original 'Listing Id' column so offers can match this bid sheet",
+            )],
+        )
+    })
+}
+
 /// Auto-suggest a non-binding column mapping from discovered worksheet headers.
 pub fn suggest_column_mapping(headers: &[String]) -> ColumnMapping {
     let mut mapping = ColumnMapping::default();
@@ -662,7 +872,7 @@ pub fn suggest_column_mapping(headers: &[String]) -> ColumnMapping {
     mapping
 }
 
-fn normalize_header_key(header: &str) -> String {
+pub fn normalize_header_key(header: &str) -> String {
     header
         .trim()
         .to_ascii_lowercase()
@@ -686,10 +896,24 @@ pub fn sanitize_cell_text(input: &str, max_len: usize) -> String {
     cleaned.chars().take(max_len).collect()
 }
 
-/// Parse positive integer quantities (accepting comma separators like `1,250`).
+/// Drop an all-zero decimal tail (`"66.000"` -> `"66"`), the way Verizon's CSV exports whole numbers.
+fn strip_zero_decimals(raw: &str) -> &str {
+    match raw.split_once('.') {
+        Some((whole, tail))
+            if !whole.is_empty()
+                && !tail.is_empty()
+                && whole.chars().all(|c| c.is_ascii_digit() || c == ',')
+                && tail.chars().all(|c| c == '0') =>
+        {
+            whole
+        }
+        _ => raw,
+    }
+}
+
+/// Parse positive integer quantities (accepting comma separators like `1,250` and `66.000`).
 pub fn parse_positive_quantity(raw: &str) -> Result<i32, String> {
-    let cleaned: String = raw
-        .trim()
+    let cleaned: String = strip_zero_decimals(raw.trim())
         .chars()
         .filter(|c| !matches!(c, ',' | ' '))
         .collect();

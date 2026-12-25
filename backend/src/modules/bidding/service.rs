@@ -11,22 +11,24 @@ use crate::config::database;
 use crate::modules::audit::{actions, service as audit_service, AuditEvent};
 use crate::modules::auth::service::sanitize_text;
 use crate::modules::auth::{AuthenticatedUser, ClientContext};
+use crate::modules::bidders::naming;
+use crate::modules::exports::workbooks::bid_sheet_table;
 use crate::modules::imports::dto::DownloadFilePayload;
 use crate::modules::imports::model::ColumnMapping;
 use crate::modules::imports::parser::{
-    detect_and_validate_format, export_to_csv, export_to_xlsx, json_value_to_cell_map,
-    json_value_to_string_vec, parse_spreadsheet, sanitize_upload_filename,
+    detect_and_validate_format, json_value_to_cell_map, json_value_to_string_vec,
+    parse_returned_bid_sheet, sanitize_upload_filename,
 };
 use crate::shared::{AppError, AppResult, FieldError, PaginationMeta, PaginationParams};
 
 use super::dto::{
     AdminAggregatedBidResponse, AdminAggregatedBidsQuery, AdminAuctionBidOverviewResponse,
     AdminBidSheetSummaryResponse, AdminCustomerSheetPreviewRow, AuctionBidSheetsResponse,
-    AuctionDeductionsResponse, BidRevisionResponse, BidSheetGridRowResponse, BidSheetRowsQuery,
+    AuctionDeductionsResponse, BidRevisionResponse, BidderDeductionResponse, BidSheetGridRowResponse, BidSheetRowsQuery,
     BidSubmissionResponse, CompetingBidResponse, CustomerBidSheetResponse,
     CustomerSubmittedFileResponse, DownloadBidFileQuery, FileDeductionResponse,
     ImportCustomerPricesResponse, ImportedPriceIssue, MyBidItemResponse, MyBidsQuery,
-    SaveDraftsRequest, SaveDraftsResponse, SubmitBulkBidsRequest, SubmitSheetBidsRequest,
+    SaveDraftsRequest, SaveDraftsResponse, SubmissionPriceRequest, SubmitBulkBidsRequest, SubmitSheetBidsRequest,
     SubmittedFileSummary, TieOverrideRequest, UpdateAuctionDeductionsRequest,
 };
 use super::model::{
@@ -90,11 +92,13 @@ pub fn sanitize_filename_token(raw: &str) -> String {
     }
 }
 
-/// Build the customer-attributed filename: `<original_stem>_<username>.<ext>`.
+/// Build a bidder's sheet filename the way bidders name them: `MOBI 122226-4T.xlsx`.
 pub fn build_customer_bid_filename(original_filename: &str, username: &str, ext: &str) -> String {
-    let stem = original_filename_stem(original_filename);
-    let user_token = sanitize_filename_token(username);
-    format!("{stem}_{user_token}.{ext}")
+    naming::bidder_sheet_filename(
+        username,
+        &naming::sale_code_from_filename(original_filename),
+        ext,
+    )
 }
 
 /// Format a `Decimal` cleanly with 2 decimal places (`"245.00"`).
@@ -191,40 +195,59 @@ pub fn compute_deducted_unit_price(
         (Decimal::ZERO, "none")
     };
 
-    if configured <= Decimal::ZERO {
-        return AppliedDeductionOutcome {
-            configured_deduction: Decimal::ZERO,
-            applied_deduction: Decimal::ZERO,
-            adjusted_unit_price: customer_unit_price.round_dp(2),
-            scope,
-            deduction_skipped: false,
-        };
-    }
+    apply_deduction_rule(customer_unit_price, configured, scope)
+}
 
-    if customer_unit_price <= configured {
-        return AppliedDeductionOutcome {
-            configured_deduction: configured,
-            applied_deduction: Decimal::ZERO,
-            adjusted_unit_price: customer_unit_price.round_dp(2),
-            scope,
-            deduction_skipped: true,
-        };
-    }
-
+fn apply_deduction_rule(
+    customer_unit_price: Decimal,
+    configured: Decimal,
+    scope: &'static str,
+) -> AppliedDeductionOutcome {
+    let configured = configured.max(Decimal::ZERO).round_dp(2);
+    let deduction_skipped = configured > Decimal::ZERO && customer_unit_price <= configured;
+    let applied_deduction = if deduction_skipped {
+        Decimal::ZERO
+    } else {
+        configured
+    };
     AppliedDeductionOutcome {
         configured_deduction: configured,
-        applied_deduction: configured,
-        adjusted_unit_price: (customer_unit_price - configured).round_dp(2),
+        applied_deduction,
+        adjusted_unit_price: (customer_unit_price - applied_deduction).round_dp(2),
         scope,
-        deduction_skipped: false,
+        deduction_skipped,
     }
 }
 
-/// In-memory lookup map of an auction's active invisible deduction rules (`global` + `per_file`).
+/// Identifies whose bid on which listing a commission is being worked out for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DeductionTarget {
+    pub auction_item_id: Option<Uuid>,
+    pub import_id: Option<Uuid>,
+    pub customer_id: Option<Uuid>,
+}
+
+impl From<&super::model::AdminAggregatedBidRow> for DeductionTarget {
+    fn from(row: &super::model::AdminAggregatedBidRow) -> Self {
+        Self {
+            auction_item_id: Some(row.auction_item_id),
+            import_id: row.import_id,
+            customer_id: row.winning_customer_id,
+        }
+    }
+}
+
+/// In-memory lookup of an auction's commission rules.
+///
+/// Most specific wins: hand-edited listing price, then bidder, then file, then auction-wide.
+/// `ranked_active_bids.net_amount` applies the same bidder > file > auction order in SQL.
 #[derive(Debug, Clone, Default)]
 pub struct AuctionDeductionMap {
     pub global_deduction: Option<Decimal>,
     pub per_file: HashMap<Uuid, Decimal>,
+    pub per_customer: HashMap<Uuid, Decimal>,
+    /// Hand-edited price sent to Verizon, keyed by `auction_item_id`.
+    pub submission_prices: HashMap<Uuid, Decimal>,
     pub notes: Option<String>,
     pub updated_at: Option<chrono::DateTime<Utc>>,
 }
@@ -239,11 +262,14 @@ impl AuctionDeductionMap {
             if map.notes.is_none() && row.notes.is_some() {
                 map.notes = row.notes.clone();
             }
-            match row.import_id {
-                None => map.global_deduction = Some(row.deduction_amount),
-                Some(imp_id) => {
-                    map.per_file.insert(imp_id, row.deduction_amount);
+            match (row.customer_id, row.import_id) {
+                (Some(customer_id), _) => {
+                    map.per_customer.insert(customer_id, row.deduction_amount);
                 }
+                (None, Some(import_id)) => {
+                    map.per_file.insert(import_id, row.deduction_amount);
+                }
+                (None, None) => map.global_deduction = Some(row.deduction_amount),
             }
         }
         map
@@ -252,6 +278,8 @@ impl AuctionDeductionMap {
     pub fn has_any_deductions(&self) -> bool {
         self.global_deduction.is_some_and(|d| d > Decimal::ZERO)
             || self.per_file.values().any(|&d| d > Decimal::ZERO)
+            || self.per_customer.values().any(|&d| d > Decimal::ZERO)
+            || !self.submission_prices.is_empty()
     }
 
     pub fn rule_for_sheet(&self, import_id: Option<Uuid>) -> (Option<Decimal>, Decimal, &'static str) {
@@ -268,10 +296,33 @@ impl AuctionDeductionMap {
 
     pub fn resolve(
         &self,
-        import_id: Option<Uuid>,
+        target: DeductionTarget,
         customer_unit_price: Decimal,
     ) -> AppliedDeductionOutcome {
-        let per_file = import_id.and_then(|id| self.per_file.get(&id).copied());
+        // A hand-edited price above the current winner's bid is stale (the winner changed), so ignore it.
+        if let Some(&price) = target
+            .auction_item_id
+            .and_then(|id| self.submission_prices.get(&id))
+            .filter(|&&price| price <= customer_unit_price)
+        {
+            let applied = (customer_unit_price - price).round_dp(2);
+            return AppliedDeductionOutcome {
+                configured_deduction: applied,
+                applied_deduction: applied,
+                adjusted_unit_price: price.round_dp(2),
+                scope: "manual",
+                deduction_skipped: false,
+            };
+        }
+        if let Some(&amount) = target
+            .customer_id
+            .and_then(|id| self.per_customer.get(&id))
+        {
+            return apply_deduction_rule(customer_unit_price, amount, "per_customer");
+        }
+        let per_file = target
+            .import_id
+            .and_then(|id| self.per_file.get(&id).copied());
         compute_deducted_unit_price(customer_unit_price, per_file, self.global_deduction)
     }
 }
@@ -282,7 +333,12 @@ pub async fn load_auction_deduction_map(
     auction_id: Uuid,
 ) -> AppResult<AuctionDeductionMap> {
     let rows = repository::list_auction_deductions(&state.db, auction_id).await?;
-    Ok(AuctionDeductionMap::from_rows(&rows))
+    let mut map = AuctionDeductionMap::from_rows(&rows);
+    map.submission_prices = repository::list_submission_prices(&state.db, auction_id)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(map)
 }
 
 /// Determine whether bidding is currently open on an auction (server-side authoritative check).
@@ -331,22 +387,12 @@ fn ensure_bidding_open(auction: &AuctionBiddingContextRow) -> AppResult<()> {
     Ok(())
 }
 
-fn normalize_header_token(header: &str) -> String {
-    header
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect::<String>()
-        .split('_')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_")
-}
-
 fn submitted_file_row_to_response(row: CustomerSubmittedFileRow) -> CustomerSubmittedFileResponse {
     let stem = original_filename_stem(&row.original_filename);
-    let customer_filename = build_customer_bid_filename(&row.original_filename, &row.username, "xlsx");
+    let sale_code = row
+        .sale_code
+        .unwrap_or_else(|| naming::sale_code_from_filename(&row.original_filename));
+    let customer_filename = naming::bidder_sheet_filename(&row.username, &sale_code, "xlsx");
     CustomerSubmittedFileResponse {
         import_id: row.import_id,
         auction_id: row.auction_id,
@@ -359,6 +405,8 @@ fn submitted_file_row_to_response(row: CustomerSubmittedFileRow) -> CustomerSubm
         worksheet_name: row.worksheet_name,
         customer_id: row.customer_id,
         username: row.username,
+        is_offline: row.is_offline,
+        source_filename: row.source_filename,
         customer_full_name: row.customer_full_name,
         customer_company_name: row.customer_company_name,
         bid_count: row.bid_count,
@@ -661,74 +709,19 @@ pub async fn import_customer_prices_from_file(
     let format =
         detect_and_validate_format(&safe_name, &file_bytes, state.storage.max_upload_bytes())?;
 
-    let bytes_clone = file_bytes.clone();
-    let parsed = tokio::task::spawn_blocking(move || parse_spreadsheet(&bytes_clone, format, None))
-        .await
-        .map_err(|err| AppError::internal(format!("spreadsheet parse task panicked: {err}")))??;
-
     let mapping: ColumnMapping = serde_json::from_value(sheet_meta.column_mapping).unwrap_or_default();
-    let expected_listing_col = mapping
-        .source_item_id
-        .as_deref()
-        .unwrap_or("Listing Id");
-    let expected_price_col = mapping.effective_offer_price_column();
-
-    let find_col = |preferred: &str, fallbacks: &[&str]| -> Option<String> {
-        let pref_norm = normalize_header_token(preferred);
-        if let Some(h) = parsed
-            .headers
-            .iter()
-            .find(|h| normalize_header_token(h) == pref_norm)
-        {
-            return Some(h.clone());
-        }
-        for fb in fallbacks {
-            if let Some(h) = parsed
-                .headers
-                .iter()
-                .find(|h| normalize_header_token(h) == *fb)
-            {
-                return Some(h.clone());
-            }
-        }
-        None
-    };
-
-    let listing_col = find_col(
-        expected_listing_col,
-        &["listing_id", "listingid", "source_item_id", "item_id"],
-    )
-    .ok_or_else(|| {
-        AppError::validation_fields(
-            "Uploaded file is missing a 'Listing Id' column",
-            vec![FieldError::with_code(
-                "file",
-                "MISSING_LISTING_ID_COLUMN",
-                "Keep the original 'Listing Id' header so offers can match this bid sheet",
-            )],
+    let listing_header = mapping.source_item_id.clone();
+    let offer_header = mapping.effective_offer_price_column().to_string();
+    let parsed = tokio::task::spawn_blocking(move || {
+        parse_returned_bid_sheet(
+            &file_bytes,
+            format,
+            listing_header.as_deref(),
+            Some(&offer_header),
         )
-    })?;
-
-    let price_col = find_col(
-        expected_price_col,
-        &[
-            "unit_offer_price",
-            "offer_price",
-            "unit_bid_price",
-            "bid_price",
-            "unit_bid",
-        ],
-    )
-    .ok_or_else(|| {
-        AppError::validation_fields(
-            "Uploaded file is missing a 'Unit Offer Price' column",
-            vec![FieldError::with_code(
-                "file",
-                "MISSING_OFFER_PRICE_COLUMN",
-                "Keep the 'Unit Offer Price' header with your entered prices",
-            )],
-        )
-    })?;
+    })
+    .await
+    .map_err(|err| AppError::internal(format!("spreadsheet parse task panicked: {err}")))??;
 
     let sheet_items = repository::list_sheet_listing_id_map(&state.db, auction_id, import_id).await?;
     let mut listing_lookup: HashMap<String, (Uuid, bool)> = HashMap::with_capacity(sheet_items.len());
@@ -743,17 +736,9 @@ pub async fn import_customer_prices_from_file(
     let mut invalid_rows = 0_usize;
     let mut issues: Vec<ImportedPriceIssue> = Vec::new();
 
-    for row in &parsed.rows {
-        let raw_listing = row
-            .cells
-            .get(&listing_col)
-            .map(|s| s.trim())
-            .unwrap_or("");
-        let raw_price = row
-            .cells
-            .get(&price_col)
-            .map(|s| s.trim())
-            .unwrap_or("");
+    for row in &parsed.lines {
+        let raw_listing = row.listing_id.as_str();
+        let raw_price = row.raw_price.as_str();
 
         if raw_price.is_empty() {
             blank_rows += 1;
@@ -1125,6 +1110,7 @@ async fn execute_bid_submission(
         &actor_username,
         cleaned_idempotency.as_deref(),
         cleaned_notes.as_deref(),
+        repository::BidSource::WEB,
     )
     .await?;
 
@@ -1536,64 +1522,36 @@ pub async fn download_customer_bid_file(
     )
     .await?;
 
+    let sale_code = meta.sale_code();
     let mapping: ColumnMapping = serde_json::from_value(meta.column_mapping).unwrap_or_default();
     let offer_col = mapping.effective_offer_price_column().to_string();
 
-    let mut headers = json_value_to_string_vec(&meta.working_headers);
-    if !headers.iter().any(|h| h == &offer_col) {
-        headers.push(offer_col.clone());
-    }
-    if !headers.iter().any(|h| h.eq_ignore_ascii_case("Username")) {
-        headers.push("Username".to_string());
-    }
+    let table_rows: Vec<_> = rows
+        .iter()
+        .map(|row| (json_value_to_cell_map(&row.raw_row_data), row.amount))
+        .collect();
+    let table = bid_sheet_table(
+        &sale_code,
+        &json_value_to_string_vec(&meta.working_headers),
+        mapping.source_item_id.as_deref().unwrap_or("Listing Id"),
+        &offer_col,
+        &table_rows,
+    );
+    let row_count = table_rows.len();
 
-    let mut output_rows: Vec<BTreeMap<String, String>> = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mut cells = json_value_to_cell_map(&row.raw_row_data);
-        if let Some(price) = row.amount {
-            cells.insert(offer_col.clone(), format_money(price));
-            cells.insert(
-                "Username".to_string(),
-                row.submitted_username.unwrap_or_else(|| username.clone()),
-            );
-        } else {
-            cells.insert(offer_col.clone(), String::new());
-            cells.insert("Username".to_string(), String::new());
-        }
-        output_rows.push(cells);
-    }
-
-    let format = query
-        .format
-        .as_deref()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_else(|| "xlsx".to_string());
-
-    let sheet_name = meta
-        .worksheet_name
-        .unwrap_or_else(|| original_filename_stem(&meta.original_filename));
-
-    let row_count = output_rows.len();
-    let (filename, content_type, normalized_format, bytes) = match format.as_str() {
-        "csv" => {
-            let bytes = export_to_csv(&headers, &output_rows)?;
-            (
-                build_customer_bid_filename(&meta.original_filename, &username, "csv"),
-                "text/csv; charset=utf-8".to_string(),
-                "csv",
-                bytes,
-            )
-        }
-        _ => {
-            let bytes = export_to_xlsx(&sheet_name, &headers, &output_rows)?;
-            (
-                build_customer_bid_filename(&meta.original_filename, &username, "xlsx"),
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
-                "xlsx",
-                bytes,
-            )
-        }
+    let normalized_format = match query.format.as_deref().map(str::trim) {
+        Some(f) if f.eq_ignore_ascii_case("csv") => "csv",
+        _ => "xlsx",
     };
+    let (content_type, bytes) = if normalized_format == "csv" {
+        ("text/csv; charset=utf-8".to_string(), table.to_csv()?)
+    } else {
+        (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
+            table.to_xlsx()?,
+        )
+    };
+    let filename = naming::bidder_sheet_filename(&username, &sale_code, normalized_format);
 
     let audit_action = if auth.is_admin() && auth.user_id != target_customer_id {
         actions::BID_CUSTOMER_FILE_DOWNLOADED
@@ -1644,8 +1602,7 @@ pub async fn get_admin_auction_bid_overview(
     let sheet_rows = repository::list_admin_bid_sheet_summaries(&state.db, auction_id).await?;
     let customer_file_rows =
         repository::list_customer_submitted_files(&state.db, None, Some(auction_id)).await?;
-    let deduction_rows = repository::list_auction_deductions(&state.db, auction_id).await?;
-    let deduction_map = AuctionDeductionMap::from_rows(&deduction_rows);
+    let deduction_map = load_auction_deduction_map(state, auction_id).await?;
 
     // Compute exact adjusted net totals, margins, and Option A skipped counts across all priced lots
     let priced_rows =
@@ -1668,7 +1625,7 @@ pub async fn get_admin_auction_bid_overview(
             continue;
         };
         let qty = Decimal::from(row.quantity);
-        let outcome = deduction_map.resolve(row.import_id, unit_price);
+        let outcome = deduction_map.resolve(row.into(), unit_price);
         let adj_ext = (outcome.adjusted_unit_price * qty).round_dp(2);
         let margin_ext = (outcome.applied_deduction * qty).round_dp(2);
 
@@ -1805,7 +1762,7 @@ pub async fn list_admin_aggregated_bids(
                 margin_total,
                 deduction_skipped,
             ) = if let Some(unit_price) = row.winning_unit_price {
-                let outcome = deduction_map.resolve(row.import_id, unit_price);
+                let outcome = deduction_map.resolve((&row).into(), unit_price);
                 (
                     format_money(outcome.applied_deduction),
                     format_money(outcome.configured_deduction),
@@ -1896,6 +1853,18 @@ pub async fn get_auction_deductions(
         .filter_map(|r| r.import_id.map(|id| (id, r.updated_at)))
         .collect();
 
+    let (winner_rule, winner_rule_affected_lots) =
+        repository::fetch_winner_rule(&state.db, auction_id).await?;
+    let bidders = repository::list_auction_bidders(&state.db, auction_id)
+        .await?
+        .into_iter()
+        .map(|(customer_id, label, is_offline)| BidderDeductionResponse {
+            customer_id,
+            label,
+            is_offline,
+            override_amount: map.per_customer.get(&customer_id).copied().map(format_money),
+        })
+        .collect();
     let sheets = repository::list_admin_bid_sheet_summaries(&state.db, auction_id).await?;
     let files = sheets
         .into_iter()
@@ -1919,6 +1888,9 @@ pub async fn get_auction_deductions(
         notes: map.notes,
         updated_at: map.updated_at,
         files,
+        bidders,
+        winner_rule,
+        winner_rule_affected_lots,
     })
 }
 
@@ -1988,6 +1960,39 @@ pub async fn update_auction_deductions(
         }
     }
 
+    let mut parsed_customers: Option<BTreeMap<Uuid, Decimal>> =
+        payload.customer_deductions.as_ref().map(|_| BTreeMap::new());
+    for (idx, item) in payload.customer_deductions.iter().flatten().enumerate() {
+        let raw = item.deduction_amount.as_deref().map(str::trim).unwrap_or("");
+        if raw.is_empty() {
+            continue;
+        }
+        match parse_non_negative_deduction(raw) {
+            Ok(amount) => {
+                if let Some(map) = parsed_customers.as_mut() {
+                    map.insert(item.customer_id, amount);
+                }
+            }
+            Err(msg) => field_errors.push(FieldError::with_code(
+                format!("customer_deductions[{idx}].deduction_amount"),
+                "INVALID_DEDUCTION",
+                msg,
+            )),
+        }
+    }
+    let parsed_customers: Option<Vec<(Uuid, Decimal)>> =
+        parsed_customers.map(|map| map.into_iter().collect());
+
+    if let Some(rule) = payload.winner_rule.as_deref() {
+        if !matches!(rule, "highest_bid" | "highest_after_commission") {
+            field_errors.push(FieldError::with_code(
+                "winner_rule",
+                "INVALID_WINNER_RULE",
+                "Choose highest_bid or highest_after_commission",
+            ));
+        }
+    }
+
     if !field_errors.is_empty() {
         return Err(AppError::validation_fields(
             "One or more unit price deduction values are invalid",
@@ -2017,11 +2022,27 @@ pub async fn update_auction_deductions(
         }
     }
 
+    let customer_ids: Vec<Uuid> = parsed_customers.iter().flatten().map(|(id, _)| *id).collect();
+    if !repository::all_customers_exist_in_tx(&mut tx, &customer_ids).await? {
+        return Err(AppError::validation_fields(
+            "One or more bidders were not found",
+            vec![FieldError::with_code(
+                "customer_deductions",
+                "INVALID_CUSTOMER_ID",
+                "Per-bidder commission can only target existing bidders",
+            )],
+        ));
+    }
+    if let Some(rule) = payload.winner_rule.as_deref() {
+        repository::set_winner_rule_in_tx(&mut tx, auction_id, rule).await?;
+    }
+
     repository::replace_auction_deductions_in_tx(
         &mut tx,
         auction_id,
         global_deduction,
         &parsed_files,
+        parsed_customers.as_deref(),
         cleaned_notes.as_deref(),
         admin.user_id,
     )
@@ -2044,6 +2065,12 @@ pub async fn update_auction_deductions(
                     .iter()
                     .map(|(id, amt)| json!({ "import_id": id, "amount": format_money(*amt) }))
                     .collect::<Vec<_>>(),
+                "per_customer_overrides": parsed_customers
+                    .iter()
+                    .flatten()
+                    .map(|(id, amt)| json!({ "customer_id": id, "amount": format_money(*amt) }))
+                    .collect::<Vec<_>>(),
+                "winner_rule": payload.winner_rule,
             })),
     )
     .await?;
@@ -2189,11 +2216,6 @@ pub async fn set_tie_override(
         return Err(AppError::not_found("No active bids exist for this listing"));
     }
 
-    let max_amount = competing
-        .iter()
-        .map(|b| b.amount)
-        .max()
-        .unwrap_or(Decimal::ZERO);
 
     let selected = competing
         .iter()
@@ -2209,16 +2231,14 @@ pub async fn set_tie_override(
             )
         })?;
 
-    if selected.amount != max_amount {
+    let is_top = selected.rank_amount == selected.max_rank_amount;
+    if !is_top && !payload.force {
         return Err(AppError::validation_fields(
-            "Tie override can only select among bids tied at the highest Unit Offer Price",
+            "This is not the leading bid on the listing",
             vec![FieldError::with_code(
                 "selected_bid_item_id",
                 "NOT_HIGHEST_BID",
-                format!(
-                    "Only bids matching the highest Unit Offer Price (${}) can be selected",
-                    format_money(max_amount)
-                ),
+                "Confirm that you want to award this listing to a lower bid",
             )],
         ));
     }
@@ -2242,6 +2262,7 @@ pub async fn set_tie_override(
         selected.customer_id,
         &selected.username,
         reason.as_deref(),
+        !is_top,
         admin.user_id,
     )
     .await?;
@@ -2260,6 +2281,7 @@ pub async fn set_tie_override(
                 "selected_bid_item_id": selected.bid_item_id,
                 "selected_username": selected.username,
                 "amount": format_money(selected.amount),
+                "forced_below_top_bid": !is_top,
                 "reason": reason,
             })),
     )
@@ -2268,4 +2290,100 @@ pub async fn set_tie_override(
     tx.commit().await?;
 
     list_competing_bids(state, auction_item_id).await
+}
+
+/// Drop an admin's winner choice so the listing goes back to the automatic rule.
+pub async fn clear_tie_override(
+    state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
+    auction_item_id: Uuid,
+) -> AppResult<Vec<CompetingBidResponse>> {
+    let mut tx = database::begin_tx(&state.db).await?;
+    repository::delete_tie_override_in_tx(&mut tx, auction_item_id).await?;
+    audit_service::record_in_tx(
+        &mut tx,
+        AuditEvent::new(actions::BID_TIE_OVERRIDDEN, "auction_item")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(auction_item_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({ "cleared": true })),
+    )
+    .await?;
+    tx.commit().await?;
+    list_competing_bids(state, auction_item_id).await
+}
+
+/// Hand-edit (or reset) the price sent to Verizon for one listing.
+///
+/// The winning bidder still pays their own bid, so the price can never exceed it.
+pub async fn set_submission_price(
+    state: &AppState,
+    ctx: &ClientContext,
+    admin: &AuthenticatedUser,
+    auction_item_id: Uuid,
+    payload: SubmissionPriceRequest,
+) -> AppResult<()> {
+    let invalid = |message: String| {
+        AppError::validation_fields(
+            "The Verizon price is not valid",
+            vec![FieldError::with_code("unit_price", "INVALID_PRICE", message)],
+        )
+    };
+    let competing = repository::list_competing_bids(&state.db, auction_item_id).await?;
+    let winner = competing
+        .iter()
+        .find(|b| b.is_current_winner)
+        .ok_or_else(|| AppError::not_found("No active bids exist for this listing"))?;
+
+    let price = match payload.unit_price.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let price = parse_positive_offer_price(raw).map_err(invalid)?;
+            if price > winner.amount {
+                return Err(invalid(format!(
+                    "Must not be above {}'s own bid of ${}",
+                    winner.username,
+                    format_money(winner.amount)
+                )));
+            }
+            Some(price)
+        }
+        None => None,
+    };
+
+    let mut tx = database::begin_tx(&state.db).await?;
+    let bid = repository::find_bid_item_by_id_for_update(&mut tx, winner.bid_item_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Bid item was not found"))?;
+    repository::set_submission_price_in_tx(
+        &mut tx,
+        bid.auction_id,
+        auction_item_id,
+        price,
+        admin.user_id,
+    )
+    .await?;
+    audit_service::record_in_tx(
+        &mut tx,
+        AuditEvent::new(actions::BID_SUBMISSION_PRICE_EDITED, "auction_item")
+            .actor(Some(admin.user_id))
+            .entity_id(Some(auction_item_id))
+            .request_context(
+                ctx.ip_address.clone(),
+                ctx.user_agent.clone(),
+                Some(ctx.request_id.clone()),
+            )
+            .metadata(json!({
+                "auction_id": bid.auction_id,
+                "winning_bid": format_money(winner.amount),
+                "unit_price": price.map(format_money),
+            })),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }

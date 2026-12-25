@@ -167,7 +167,7 @@ All application endpoints are served under `/api/v1` from the Rust Axum backend 
 | `GET` | `/api/v1/imports/{id}/errors` | Admin | List row-level validation and duplicate errors. |
 | `GET` | `/api/v1/imports/{id}/errors/export` | Admin | Download validation errors as CSV. |
 | `GET` | `/api/v1/imports/{id}/original` | Admin | Download the unmodified archived original workbook. |
-| `GET` | `/api/v1/imports/{id}/export` | Admin | Download the edited workspace converted to `csv` or `xlsx` (`?format=csv\|xlsx`). |
+| `GET` | `/api/v1/imports/{id}/export` | Admin | Download the edited workspace converted to `csv` or `xlsx` (`?format=csv\|xlsx`). `version=bid_sheet` returns the seven-column sheet for bidders. |
 | `POST` | `/api/v1/imports/{id}/confirm` | Admin | Commit validated rows into `auction_items` & `item_attributes`. |
 | `GET` | `/api/v1/imports/mappings` | Admin | List saved reusable column mapping templates. |
 | `POST` | `/api/v1/imports/mappings` | Admin | Save a reusable column mapping template. |
@@ -207,14 +207,29 @@ All application endpoints are served under `/api/v1` from the Rust Axum backend 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/admin/auctions/{auction_id}/bid-overview` | Admin | Per-file submission summary, active bidder counts, and deduction coverage. |
-| `GET` | `/api/v1/admin/auctions/{auction_id}/deductions` | Admin | Retrieve auction-wide and per-file fixed dollar invisible deductions. |
-| `PUT` | `/api/v1/admin/auctions/{auction_id}/deductions` | Admin | Upsert auction-wide and/or per-file invisible deductions. |
+| `GET` | `/api/v1/admin/auctions/{auction_id}/deductions` | Admin | Retrieve auction-wide, per-file, and per-bidder deductions, the winner rule, and how many lots the other rule would change. |
+| `PUT` | `/api/v1/admin/auctions/{auction_id}/deductions` | Admin | Save deductions. Omitted `global_deduction` or `file_deductions` are cleared; omitted `customer_deductions` or `winner_rule` are kept. |
 | `DELETE` | `/api/v1/admin/auctions/{auction_id}/deductions` | Admin | Clear deductions for an auction. |
 | `GET` | `/api/v1/admin/auctions/{auction_id}/aggregated-bids` | Admin | Paginated highest bid per `Listing Id` including tie flag, price outlier status, applied deduction, Option A skip warning, and net Verizon price. |
 | `GET` | `/api/v1/admin/auctions/{auction_id}/bid-sheets/{import_id}/customers/{customer_id}` | Admin | Preview an individual customer's submitted bid sheet rows. |
 | `GET` | `/api/v1/admin/auctions/{auction_id}/bid-sheets/{import_id}/customers/{customer_id}/download` | Admin | Download an individual customer's submitted bid sheet (`.xlsx` / `.csv`). |
 | `GET` | `/api/v1/admin/bid-items/{auction_item_id}/competing` | Admin | Inspect all competing customer bids on a single `Listing Id`. |
-| `PUT` | `/api/v1/admin/bid-items/{auction_item_id}/tie-override` | Admin | Manually select the winning customer on a tied `Listing Id`. |
+| `PUT` | `/api/v1/admin/bid-items/{auction_item_id}/tie-override` | Admin | Select the winning bid. A bid that is not the highest needs `force: true`. |
+| `DELETE` | `/api/v1/admin/bid-items/{auction_item_id}/tie-override` | Admin | Return to the automatic winner. |
+| `PUT` | `/api/v1/admin/bid-items/{auction_item_id}/submission-price` | Admin | Set the Verizon price by hand (`unit_price`), or `null` to use the commission. It cannot exceed the winning bid. |
+
+### Offline Bidders & Sale Details
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/admin/bidders` | Admin | List bidders with the names used on files and invoices. |
+| `POST` | `/api/v1/admin/bidders` | Admin | Add an offline bidder. |
+| `PUT` | `/api/v1/admin/bidders/{customer_id}` | Admin | Edit names. `login_email` turns an offline bidder into a platform customer. |
+| `POST` | `/api/v1/admin/auctions/{auction_id}/offline-bids/preview` | Admin | Read a returned sheet without saving it (multipart `file`). |
+| `POST` | `/api/v1/admin/auctions/{auction_id}/offline-bids` | Admin | Save a returned sheet, replacing that bidder's bids on the sale. |
+| `PUT` | `/api/v1/admin/auctions/{auction_id}/bid-sheets/{import_id}/customers/{customer_id}/bids` | Admin | Add, change, or remove a bidder's bids by hand. |
+| `DELETE` | `/api/v1/admin/auctions/{auction_id}/bid-sheets/{import_id}/customers/{customer_id}/bids` | Admin | Remove all of a bidder's bids on a sale. |
+| `GET` | `/api/v1/admin/auctions/{auction_id}/sales` | Admin | List sale codes, Verizon lot numbers, and invoice dates. |
+| `PUT` | `/api/v1/admin/auctions/{auction_id}/sales/{import_id}` | Admin | Edit a sale's details. |
 
 ---
 
@@ -241,7 +256,7 @@ All application endpoints are served under `/api/v1` from the Rust Axum backend 
 | `PUT` | `/api/v1/exports/settings` | Admin | Persist default export settings. |
 | `GET` | `/api/v1/exports/columns` | Admin | List available exportable columns for a target auction/sheet. |
 | `GET` | `/api/v1/exports` | Admin | List generated export jobs and downloadable artifacts. |
-| `POST` | `/api/v1/exports` | Admin | Generate a custom-named CSV or Excel export (aggregated highest-bid or customer-level) and record `highest_bid_snapshots`. |
+| `POST` | `/api/v1/exports` | Admin | Generate a custom-named CSV or Excel export (aggregated highest-bid, `wess_submission`, `verizon_sheet`, or customer-level) and record `highest_bid_snapshots`. |
 | `GET` | `/api/v1/exports/{id}` | Admin | Get metadata for an export record. |
 | `GET` | `/api/v1/exports/{id}/download` | Admin | Download the generated `.xlsx` or `.csv` file. |
 | `GET` | `/api/v1/exports/{id}/snapshots` | Admin | Inspect immutable `highest_bid_snapshots` recorded for an export. |
@@ -257,6 +272,11 @@ All application endpoints are served under `/api/v1` from the Rust Axum backend 
 | `POST` | `/api/v1/results/match-won-bids` | Admin | Upload Verizon's returned Won-Bids `.xlsx`/`.csv`, match against `highest_bid_snapshots`, add back invisible deductions, persist `auction_results`, and update `price_observations`. |
 | `GET` | `/api/v1/results/auctions/{auction_id}/winners` | Admin | Per-customer awarded lots and billing totals for an auction. |
 | `GET` | `/api/v1/results/auctions/{auction_id}/winners/download` | Admin | Download per-customer winner breakdown as CSV or Excel. |
+| `PUT` | `/api/v1/results/{result_id}/outcome` | Admin | Correct a result (`won` or `lost`, price, units). |
+| `GET` | `/api/v1/results/auctions/{auction_id}/invoices` | Admin | List Award Invoices, one per winner per sale. |
+| `GET` | `/api/v1/results/invoices/{import_id}/{customer_id}/download` | Admin | Download an Award Invoice (`.xlsx`). |
+| `GET` | `/api/v1/results/my-invoices` | Customer | List the caller's own Award Invoices. |
+| `GET` | `/api/v1/results/my-invoices/{import_id}/download` | Customer | Download one of the caller's own Award Invoices. |
 | `GET` | `/api/v1/results/my-history` | Customer | Personal auction history summary, auction rollups, and won/lost/pending item outcomes. |
 | `GET` | `/api/v1/results/my-history/download` | Customer | Download personal bid & award history as CSV or Excel. |
 

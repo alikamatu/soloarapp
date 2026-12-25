@@ -90,6 +90,12 @@ pub mod actions {
     pub const BID_TIE_OVERRIDDEN: &str = "bid.tie_overridden";
     pub const BID_DEDUCTIONS_UPDATED: &str = "bid.deductions_updated";
     pub const BID_DEDUCTIONS_CLEARED: &str = "bid.deductions_cleared";
+    pub const BID_SUBMISSION_PRICE_EDITED: &str = "bid.submission_price_edited";
+    pub const BID_OFFLINE_UPLOADED: &str = "bid.offline_uploaded";
+    pub const BID_ADMIN_EDITED: &str = "bid.admin_edited";
+    pub const BID_ADMIN_REMOVED: &str = "bid.admin_removed";
+    pub const BIDDER_CREATED: &str = "user.offline_bidder_created";
+    pub const BIDDER_UPDATED: &str = "user.bidder_updated";
 
     pub const PRICING_THRESHOLDS_UPDATED: &str = "pricing.thresholds_updated";
     pub const PRICING_PROFILES_RECALCULATED: &str = "pricing.profiles_recalculated";
@@ -101,6 +107,9 @@ pub mod actions {
     pub const EXPORT_SETTINGS_UPDATED: &str = "export.settings_updated";
 
     pub const RESULTS_WON_MATCHED: &str = "results.won_matched";
+    pub const RESULTS_OUTCOME_EDITED: &str = "results.outcome_edited";
+    pub const RESULTS_SALE_DETAILS_UPDATED: &str = "results.sale_details_updated";
+    pub const RESULTS_AWARD_INVOICE_DOWNLOADED: &str = "results.award_invoice_downloaded";
     pub const RESULTS_WINNER_EXPORTED: &str = "results.winner_exported";
     pub const RESULTS_CUSTOMER_HISTORY_EXPORTED: &str = "results.customer_history_exported";
 
@@ -165,6 +174,12 @@ pub mod actions {
         BID_TIE_OVERRIDDEN,
         BID_DEDUCTIONS_UPDATED,
         BID_DEDUCTIONS_CLEARED,
+        BID_SUBMISSION_PRICE_EDITED,
+        BID_OFFLINE_UPLOADED,
+        BID_ADMIN_EDITED,
+        BID_ADMIN_REMOVED,
+        BIDDER_CREATED,
+        BIDDER_UPDATED,
         PRICING_THRESHOLDS_UPDATED,
         PRICING_PROFILES_RECALCULATED,
         PRICING_OBSERVATION_EXCLUDED,
@@ -173,6 +188,9 @@ pub mod actions {
         EXPORT_SNAPSHOT_DOWNLOADED,
         EXPORT_SETTINGS_UPDATED,
         RESULTS_WON_MATCHED,
+        RESULTS_OUTCOME_EDITED,
+        RESULTS_SALE_DETAILS_UPDATED,
+        RESULTS_AWARD_INVOICE_DOWNLOADED,
         RESULTS_WINNER_EXPORTED,
         RESULTS_CUSTOMER_HISTORY_EXPORTED,
         AUDIT_EXPORTED,

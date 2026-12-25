@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 
+import { BiddersPanel } from "@/components/admin/bidders/bidders-panel";
 import { CustomerCreateDialog } from "@/components/admin/customers/customer-create-dialog";
 import { CustomerDetailSheet } from "@/components/admin/customers/customer-detail-sheet";
 import { ApiErrorBanner } from "@/components/forms/api-error-banner";
@@ -118,6 +119,7 @@ export default function AdminCustomersPage() {
 
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
 
+  const [view, setView] = React.useState<"accounts" | "bidders">("accounts");
   const [createOpen, setCreateOpen] = React.useState(false);
   const [inspectUserId, setInspectUserId] = React.useState<string | null>(null);
   const [statusModal, setStatusModal] = React.useState<StatusModalState | null>(
@@ -397,503 +399,518 @@ export default function AdminCustomersPage() {
         }
       />
 
-      {/* Borderless tonal summary strip */}
-      <SmoothReveal
-        isLoading={isLoadingStats}
-        skeleton={
-          <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-4">
-            {[1, 2, 3, 4].map((tile) => (
-              <div key={tile} className="space-y-2 bg-muted p-4">
-                <Skeleton className="h-3 w-24" />
-                <Skeleton className="h-7 w-14" />
-                <Skeleton className="h-3 w-32" />
+      <Tabs
+        value={view}
+        onValueChange={(next) => setView(next as "accounts" | "bidders")}
+        options={[
+          { value: "accounts", label: "Accounts" },
+          { value: "bidders", label: "Bidder Names & Offline Bidders" },
+        ]}
+      />
+
+      {view === "bidders" ? <BiddersPanel /> : null}
+
+      {view === "accounts" ? (
+        <>
+          {/* Borderless tonal summary strip */}
+          <SmoothReveal
+            isLoading={isLoadingStats}
+            skeleton={
+              <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-4">
+                {[1, 2, 3, 4].map((tile) => (
+                  <div key={tile} className="space-y-2 bg-muted p-4">
+                    <Skeleton className="h-3 w-24" />
+                    <Skeleton className="h-7 w-14" />
+                    <Skeleton className="h-3 w-32" />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        }
-      >
-        <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-4">
-          {statTiles.map((tile) => (
-            <div key={tile.label} className="bg-muted p-4 sm:p-5">
-              <p className="text-xs font-medium text-muted-foreground">
-                {tile.label}
-              </p>
-              <p className="mt-1.5 tabular-nums text-2xl font-semibold tracking-[-0.025em] text-foreground">
-                {tile.value.toLocaleString()}
-              </p>
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                {tile.sub}
-              </p>
+            }
+          >
+            <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-4">
+              {statTiles.map((tile) => (
+                <div key={tile.label} className="bg-muted p-4 sm:p-5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {tile.label}
+                  </p>
+                  <p className="mt-1.5 tabular-nums text-2xl font-semibold tracking-[-0.025em] text-foreground">
+                    {tile.value.toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {tile.sub}
+                  </p>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </SmoothReveal>
+          </SmoothReveal>
 
-      {/* Status quick-filter tabs */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Tabs
-          options={[
-            { value: "", label: "All", count: stats?.total },
-            { value: "active", label: "Active", count: stats?.active },
-            { value: "pending", label: "Pending", count: stats?.pending },
-            { value: "suspended", label: "Suspended", count: stats?.suspended },
-          ]}
-          value={statusFilter}
-          onValueChange={(next) => {
-            setIsLoadingList(true);
-            setStatusFilter(next as UserStatus | "");
-            setSelectedIds(new Set());
-            setPage(1);
-          }}
-        />
-      </div>
-
-      {/* Bulk action bar when rows are selected */}
-      {selectedRecordsOnPage.length > 0 ? (
-        <div className="flex flex-col gap-3 bg-primary-soft p-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm font-medium text-foreground">
-            <span className="tabular-nums font-semibold text-primary">
-              {selectedRecordsOnPage.length}
-            </span>{" "}
-            account{selectedRecordsOnPage.length === 1 ? "" : "s"} selected
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
-              onClick={() =>
-                openStatusModal({
-                  mode: "bulk",
-                  records: selectedRecordsOnPage,
-                  targetStatus: "active",
-                })
-              }
-            >
-              Activate
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              leftIcon={<KeyRound className="h-3.5 w-3.5" />}
-              onClick={() =>
-                openStatusModal({
-                  mode: "bulk",
-                  records: selectedRecordsOnPage,
-                  targetStatus: "pending",
-                })
-              }
-            >
-              Require Re-verification
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              leftIcon={<ShieldBan className="h-3.5 w-3.5" />}
-              onClick={() =>
-                openStatusModal({
-                  mode: "bulk",
-                  records: selectedRecordsOnPage,
-                  targetStatus: "suspended",
-                })
-              }
-            >
-              Suspend
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              leftIcon={<X className="h-3.5 w-3.5" />}
-              onClick={() => setSelectedIds(new Set())}
-            >
-              Clear
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      <ApiErrorBanner error={listError} />
-
-      <DataTableShell
-        isLoading={isLoadingList}
-        isEmpty={!isLoadingList && users.length === 0}
-        emptyTitle={
-          hasFilters ? "No matching accounts" : "No accounts registered yet"
-        }
-        emptyDescription={
-          hasFilters
-            ? "Adjust or clear your search and filters to view accounts."
-            : "Create a customer or administrator account to grant portal access."
-        }
-        emptyAction={
-          hasFilters ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setSearchInput("");
-                setDebouncedSearch("");
-                setRoleFilter("");
-                setStatusFilter("");
+          {/* Status quick-filter tabs */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <Tabs
+              options={[
+                { value: "", label: "All", count: stats?.total },
+                { value: "active", label: "Active", count: stats?.active },
+                { value: "pending", label: "Pending", count: stats?.pending },
+                { value: "suspended", label: "Suspended", count: stats?.suspended },
+              ]}
+              value={statusFilter}
+              onValueChange={(next) => {
+                setIsLoadingList(true);
+                setStatusFilter(next as UserStatus | "");
                 setSelectedIds(new Set());
                 setPage(1);
-                setIsLoadingList(true);
               }}
-            >
-              Clear filters
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              leftIcon={<UserPlus className="h-4 w-4" />}
-              onClick={() => setCreateOpen(true)}
-            >
-              Create first customer
-            </Button>
-          )
-        }
-        pagination={pagination}
-        onPageChange={(nextPage) => {
-          setIsLoadingList(true);
-          setSelectedIds(new Set());
-          setPage(nextPage);
-        }}
-        toolbar={
-          <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="flex-1">
-              <Input
-                type="search"
-                aria-label="Search accounts"
-                placeholder="Search by name, email, username, or company…"
-                sanitizer="search"
-                clearable
-                leftAddon={<Search className="h-4 w-4" />}
-                value={searchInput}
-                onValueChange={setSearchInput}
-              />
+            />
+          </div>
+
+          {/* Bulk action bar when rows are selected */}
+          {selectedRecordsOnPage.length > 0 ? (
+            <div className="flex flex-col gap-3 bg-primary-soft p-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm font-medium text-foreground">
+                <span className="tabular-nums font-semibold text-primary">
+                  {selectedRecordsOnPage.length}
+                </span>{" "}
+                account{selectedRecordsOnPage.length === 1 ? "" : "s"} selected
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                  onClick={() =>
+                    openStatusModal({
+                      mode: "bulk",
+                      records: selectedRecordsOnPage,
+                      targetStatus: "active",
+                    })
+                  }
+                >
+                  Activate
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+                  onClick={() =>
+                    openStatusModal({
+                      mode: "bulk",
+                      records: selectedRecordsOnPage,
+                      targetStatus: "pending",
+                    })
+                  }
+                >
+                  Require Re-verification
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  leftIcon={<ShieldBan className="h-3.5 w-3.5" />}
+                  onClick={() =>
+                    openStatusModal({
+                      mode: "bulk",
+                      records: selectedRecordsOnPage,
+                      targetStatus: "suspended",
+                    })
+                  }
+                >
+                  Suspend
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  leftIcon={<X className="h-3.5 w-3.5" />}
+                  onClick={() => setSelectedIds(new Set())}
+                >
+                  Clear
+                </Button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:flex sm:w-auto">
-              <div className="sm:w-40">
-                <Select
-                  ariaLabel="Filter by role"
-                  options={ROLE_FILTER_OPTIONS}
-                  value={roleFilter}
-                  onValueChange={(next) => {
-                    setIsLoadingList(true);
-                    setRoleFilter(next as UserRole | "");
+          ) : null}
+
+          <ApiErrorBanner error={listError} />
+
+          <DataTableShell
+            isLoading={isLoadingList}
+            isEmpty={!isLoadingList && users.length === 0}
+            emptyTitle={
+              hasFilters ? "No matching accounts" : "No accounts registered yet"
+            }
+            emptyDescription={
+              hasFilters
+                ? "Adjust or clear your search and filters to view accounts."
+                : "Create a customer or administrator account to grant portal access."
+            }
+            emptyAction={
+              hasFilters ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setSearchInput("");
+                    setDebouncedSearch("");
+                    setRoleFilter("");
+                    setStatusFilter("");
                     setSelectedIds(new Set());
                     setPage(1);
-                  }}
-                />
-              </div>
-              <div className="sm:w-44">
-                <Select
-                  ariaLabel="Sort accounts"
-                  options={SORT_OPTIONS}
-                  value={sortKey}
-                  onValueChange={(next) => {
                     setIsLoadingList(true);
-                    setSortKey(next as SortKey);
-                    setPage(1);
                   }}
-                />
-              </div>
-            </div>
-          </div>
-        }
-      >
-        {/* Desktop borderless full-bleed table */}
-        <div className="hidden md:block">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="bg-muted text-xs font-medium text-muted-foreground">
-                <th className="w-10 px-4 py-3">
-                  <Checkbox
-                    checked={allOnPageSelected}
-                    indeterminate={someOnPageSelected}
-                    disabled={selectableOnPage.length === 0}
-                    onCheckedChange={toggleSelectAll}
+                >
+                  Clear filters
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  leftIcon={<UserPlus className="h-4 w-4" />}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  Create first customer
+                </Button>
+              )
+            }
+            pagination={pagination}
+            onPageChange={(nextPage) => {
+              setIsLoadingList(true);
+              setSelectedIds(new Set());
+              setPage(nextPage);
+            }}
+            toolbar={
+              <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center">
+                <div className="flex-1">
+                  <Input
+                    type="search"
+                    aria-label="Search accounts"
+                    placeholder="Search by name, email, username, or company…"
+                    sanitizer="search"
+                    clearable
+                    leftAddon={<Search className="h-4 w-4" />}
+                    value={searchInput}
+                    onValueChange={setSearchInput}
                   />
-                </th>
-                <th className="px-4 py-3">Account</th>
-                <th className="px-4 py-3">Company</th>
-                <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Sessions</th>
-                <th className="px-4 py-3">Last Sign In</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((record, idx) => {
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:flex sm:w-auto">
+                  <div className="sm:w-40">
+                    <Select
+                      ariaLabel="Filter by role"
+                      options={ROLE_FILTER_OPTIONS}
+                      value={roleFilter}
+                      onValueChange={(next) => {
+                        setIsLoadingList(true);
+                        setRoleFilter(next as UserRole | "");
+                        setSelectedIds(new Set());
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                  <div className="sm:w-44">
+                    <Select
+                      ariaLabel="Sort accounts"
+                      options={SORT_OPTIONS}
+                      value={sortKey}
+                      onValueChange={(next) => {
+                        setIsLoadingList(true);
+                        setSortKey(next as SortKey);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            }
+          >
+            {/* Desktop borderless full-bleed table */}
+            <div className="hidden md:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="bg-muted text-xs font-medium text-muted-foreground">
+                    <th className="w-10 px-4 py-3">
+                      <Checkbox
+                        checked={allOnPageSelected}
+                        indeterminate={someOnPageSelected}
+                        disabled={selectableOnPage.length === 0}
+                        onCheckedChange={toggleSelectAll}
+                      />
+                    </th>
+                    <th className="px-4 py-3">Account</th>
+                    <th className="px-4 py-3">Company</th>
+                    <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Sessions</th>
+                    <th className="px-4 py-3">Last Sign In</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((record, idx) => {
+                    const isSelf = currentAdmin?.id === record.id;
+                    const isSelected = selectedIds.has(record.id);
+                    const toggleTarget: UserStatus =
+                      record.status === "suspended" ? "active" : "suspended";
+
+                    return (
+                      <tr
+                        key={record.id}
+                        className={
+                          isSelected
+                            ? "bg-primary-soft transition-colors"
+                            : idx % 2 === 1
+                              ? "bg-muted transition-colors hover:bg-secondary"
+                              : "bg-background transition-colors hover:bg-secondary"
+                        }
+                      >
+                        <td className="px-4 py-3.5">
+                          <Checkbox
+                            checked={isSelected}
+                            disabled={isSelf}
+                            onCheckedChange={() => toggleSelectRow(record.id)}
+                          />
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => setInspectUserId(record.id)}
+                            className="flex items-center gap-3 text-left"
+                          >
+                            <Avatar name={record.full_name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="truncate font-medium text-foreground">
+                                  {record.full_name}
+                                </p>
+                                {record.must_change_password ? (
+                                  <Badge variant="warning">Rotate pwd</Badge>
+                                ) : null}
+                              </div>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {record.email}
+                                {record.username ? ` · @${record.username}` : ""}
+                              </p>
+                            </div>
+                          </button>
+                        </td>
+                        <td className="px-4 py-3.5 text-muted-foreground">
+                          {record.company_name || "—"}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <Badge
+                            variant={
+                              record.role === "admin" ? "default" : "secondary"
+                            }
+                          >
+                            {record.role}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="space-y-0.5">
+                            <Badge
+                              variant={statusBadgeVariant(record.status)}
+                              dot
+                            >
+                              {record.status}
+                            </Badge>
+                            {record.status_reason ? (
+                              <p className="max-w-[180px] truncate text-[11px] text-muted-foreground">
+                                {record.status_reason}
+                              </p>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 tabular-nums text-muted-foreground">
+                          {record.active_session_count}
+                        </td>
+                        <td className="px-4 py-3.5 tabular-nums text-xs text-muted-foreground">
+                          {formatDateShort(record.last_login_at)}
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <DropdownMenu
+                            align="right"
+                            label={record.full_name}
+                            trigger={
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${record.full_name}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-none bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              >
+                                <MoreHorizontal className="h-4 w-4" />
+                              </button>
+                            }
+                            items={[
+                              {
+                                id: "inspect",
+                                label: "Inspect, Sessions & Activity",
+                                icon: <SlidersHorizontal className="h-4 w-4" />,
+                                onSelect: () => setInspectUserId(record.id),
+                              },
+                              ...(record.status !== "suspended"
+                                ? [
+                                    {
+                                      id: "send-reset",
+                                      label: "Send Password Reset Email",
+                                      icon: <Send className="h-4 w-4" />,
+                                      onSelect: () => {
+                                        void handleSendPasswordReset(record);
+                                      },
+                                    },
+                                  ]
+                                : []),
+                              ...(!record.email_verified ||
+                              record.status === "pending"
+                                ? [
+                                    {
+                                      id: "resend-verify",
+                                      label: "Resend Verification Email",
+                                      icon: <MailCheck className="h-4 w-4" />,
+                                      onSelect: () => {
+                                        void handleResendVerification(record);
+                                      },
+                                    },
+                                  ]
+                                : []),
+                              ...(record.status === "pending"
+                                ? [
+                                    {
+                                      id: "approve",
+                                      label: "Approve & Activate",
+                                      icon: <CheckCircle2 className="h-4 w-4" />,
+                                      onSelect: () =>
+                                        openStatusModal({
+                                          mode: "single",
+                                          records: [record],
+                                          targetStatus: "active",
+                                        }),
+                                    },
+                                  ]
+                                : []),
+                              ...(record.status === "active" && !isSelf
+                                ? [
+                                    {
+                                      id: "require-reverify",
+                                      label: "Require Email Re-verification",
+                                      icon: <KeyRound className="h-4 w-4" />,
+                                      onSelect: () =>
+                                        openStatusModal({
+                                          mode: "single",
+                                          records: [record],
+                                          targetStatus: "pending",
+                                        }),
+                                    },
+                                  ]
+                                : []),
+                              {
+                                id: "revoke",
+                                label: `Revoke Sessions (${record.active_session_count})`,
+                                icon: <LogOut className="h-4 w-4" />,
+                                disabled: record.active_session_count === 0,
+                                onSelect: () => {
+                                  void handleRevokeRowSessions(record);
+                                },
+                              },
+                              {
+                                id: "toggle-status",
+                                label:
+                                  toggleTarget === "suspended"
+                                    ? "Suspend Account"
+                                    : "Reactivate Account",
+                                icon:
+                                  toggleTarget === "suspended" ? (
+                                    <ShieldBan className="h-4 w-4" />
+                                  ) : (
+                                    <CheckCircle2 className="h-4 w-4" />
+                                  ),
+                                destructive: toggleTarget === "suspended",
+                                dividerBefore: true,
+                                disabled: isSelf,
+                                onSelect: () =>
+                                  openStatusModal({
+                                    mode: "single",
+                                    records: [record],
+                                    targetStatus: toggleTarget,
+                                  }),
+                              },
+                            ]}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile borderless stacked list */}
+            <div className="space-y-1.5 px-4 md:hidden">
+              {users.map((record) => {
                 const isSelf = currentAdmin?.id === record.id;
                 const isSelected = selectedIds.has(record.id);
-                const toggleTarget: UserStatus =
-                  record.status === "suspended" ? "active" : "suspended";
 
                 return (
-                  <tr
+                  <div
                     key={record.id}
                     className={
                       isSelected
-                        ? "bg-primary-soft transition-colors"
-                        : idx % 2 === 1
-                          ? "bg-muted transition-colors hover:bg-secondary"
-                          : "bg-background transition-colors hover:bg-secondary"
+                        ? "flex items-start gap-3 bg-primary-soft p-4"
+                        : "flex items-start gap-3 bg-muted p-4"
                     }
                   >
-                    <td className="px-4 py-3.5">
+                    <div className="pt-1">
                       <Checkbox
                         checked={isSelected}
                         disabled={isSelf}
                         onCheckedChange={() => toggleSelectRow(record.id)}
                       />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => setInspectUserId(record.id)}
-                        className="flex items-center gap-3 text-left"
-                      >
-                        <Avatar name={record.full_name} size="sm" />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate font-medium text-foreground">
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setInspectUserId(record.id)}
+                      className="flex min-w-0 flex-1 flex-col gap-2.5 text-left"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Avatar name={record.full_name} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-foreground">
                               {record.full_name}
                             </p>
-                            {record.must_change_password ? (
-                              <Badge variant="warning">Rotate pwd</Badge>
-                            ) : null}
+                            <p className="truncate text-xs text-muted-foreground">
+                              {record.email}
+                            </p>
                           </div>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {record.email}
-                            {record.username ? ` · @${record.username}` : ""}
-                          </p>
                         </div>
-                      </button>
-                    </td>
-                    <td className="px-4 py-3.5 text-muted-foreground">
-                      {record.company_name || "—"}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <Badge
-                        variant={
-                          record.role === "admin" ? "default" : "secondary"
-                        }
-                      >
-                        {record.role}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="space-y-0.5">
-                        <Badge
-                          variant={statusBadgeVariant(record.status)}
-                          dot
-                        >
+                        <Badge variant={statusBadgeVariant(record.status)} dot>
                           {record.status}
                         </Badge>
-                        {record.status_reason ? (
-                          <p className="max-w-[180px] truncate text-[11px] text-muted-foreground">
-                            {record.status_reason}
-                          </p>
-                        ) : null}
                       </div>
-                    </td>
-                    <td className="px-4 py-3.5 tabular-nums text-muted-foreground">
-                      {record.active_session_count}
-                    </td>
-                    <td className="px-4 py-3.5 tabular-nums text-xs text-muted-foreground">
-                      {formatDateShort(record.last_login_at)}
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <DropdownMenu
-                        align="right"
-                        label={record.full_name}
-                        trigger={
-                          <button
-                            type="button"
-                            aria-label={`Actions for ${record.full_name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-none bg-secondary text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <div className="flex items-center gap-1.5">
+                          <Badge
+                            variant={
+                              record.role === "admin" ? "default" : "secondary"
+                            }
                           >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        }
-                        items={[
-                          {
-                            id: "inspect",
-                            label: "Inspect, Sessions & Activity",
-                            icon: <SlidersHorizontal className="h-4 w-4" />,
-                            onSelect: () => setInspectUserId(record.id),
-                          },
-                          ...(record.status !== "suspended"
-                            ? [
-                                {
-                                  id: "send-reset",
-                                  label: "Send Password Reset Email",
-                                  icon: <Send className="h-4 w-4" />,
-                                  onSelect: () => {
-                                    void handleSendPasswordReset(record);
-                                  },
-                                },
-                              ]
-                            : []),
-                          ...(!record.email_verified ||
-                          record.status === "pending"
-                            ? [
-                                {
-                                  id: "resend-verify",
-                                  label: "Resend Verification Email",
-                                  icon: <MailCheck className="h-4 w-4" />,
-                                  onSelect: () => {
-                                    void handleResendVerification(record);
-                                  },
-                                },
-                              ]
-                            : []),
-                          ...(record.status === "pending"
-                            ? [
-                                {
-                                  id: "approve",
-                                  label: "Approve & Activate",
-                                  icon: <CheckCircle2 className="h-4 w-4" />,
-                                  onSelect: () =>
-                                    openStatusModal({
-                                      mode: "single",
-                                      records: [record],
-                                      targetStatus: "active",
-                                    }),
-                                },
-                              ]
-                            : []),
-                          ...(record.status === "active" && !isSelf
-                            ? [
-                                {
-                                  id: "require-reverify",
-                                  label: "Require Email Re-verification",
-                                  icon: <KeyRound className="h-4 w-4" />,
-                                  onSelect: () =>
-                                    openStatusModal({
-                                      mode: "single",
-                                      records: [record],
-                                      targetStatus: "pending",
-                                    }),
-                                },
-                              ]
-                            : []),
-                          {
-                            id: "revoke",
-                            label: `Revoke Sessions (${record.active_session_count})`,
-                            icon: <LogOut className="h-4 w-4" />,
-                            disabled: record.active_session_count === 0,
-                            onSelect: () => {
-                              void handleRevokeRowSessions(record);
-                            },
-                          },
-                          {
-                            id: "toggle-status",
-                            label:
-                              toggleTarget === "suspended"
-                                ? "Suspend Account"
-                                : "Reactivate Account",
-                            icon:
-                              toggleTarget === "suspended" ? (
-                                <ShieldBan className="h-4 w-4" />
-                              ) : (
-                                <CheckCircle2 className="h-4 w-4" />
-                              ),
-                            destructive: toggleTarget === "suspended",
-                            dividerBefore: true,
-                            disabled: isSelf,
-                            onSelect: () =>
-                              openStatusModal({
-                                mode: "single",
-                                records: [record],
-                                targetStatus: toggleTarget,
-                              }),
-                          },
-                        ]}
-                      />
-                    </td>
-                  </tr>
+                            {record.role}
+                          </Badge>
+                          {record.must_change_password ? (
+                            <Badge variant="warning">Rotate pwd</Badge>
+                          ) : null}
+                        </div>
+                        <span className="tabular-nums">
+                          {record.active_session_count} active ·{" "}
+                          {formatDateShort(record.last_login_at)}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile borderless stacked list */}
-        <div className="space-y-1.5 px-4 md:hidden">
-          {users.map((record) => {
-            const isSelf = currentAdmin?.id === record.id;
-            const isSelected = selectedIds.has(record.id);
-
-            return (
-              <div
-                key={record.id}
-                className={
-                  isSelected
-                    ? "flex items-start gap-3 bg-primary-soft p-4"
-                    : "flex items-start gap-3 bg-muted p-4"
-                }
-              >
-                <div className="pt-1">
-                  <Checkbox
-                    checked={isSelected}
-                    disabled={isSelf}
-                    onCheckedChange={() => toggleSelectRow(record.id)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setInspectUserId(record.id)}
-                  className="flex min-w-0 flex-1 flex-col gap-2.5 text-left"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Avatar name={record.full_name} size="sm" />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-foreground">
-                          {record.full_name}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {record.email}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge variant={statusBadgeVariant(record.status)} dot>
-                      {record.status}
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <div className="flex items-center gap-1.5">
-                      <Badge
-                        variant={
-                          record.role === "admin" ? "default" : "secondary"
-                        }
-                      >
-                        {record.role}
-                      </Badge>
-                      {record.must_change_password ? (
-                        <Badge variant="warning">Rotate pwd</Badge>
-                      ) : null}
-                    </div>
-                    <span className="tabular-nums">
-                      {record.active_session_count} active ·{" "}
-                      {formatDateShort(record.last_login_at)}
-                    </span>
-                  </div>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </DataTableShell>
+            </div>
+          </DataTableShell>
+        </>
+      ) : null}
 
       <CustomerCreateDialog
         open={createOpen}

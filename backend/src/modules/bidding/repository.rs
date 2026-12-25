@@ -130,10 +130,12 @@ pub async fn find_bid_sheet_meta(
             orig.original_filename,
             imp.worksheet_name,
             imp.working_headers,
-            imp.column_mapping
+            imp.column_mapping,
+            sd.sale_code
         FROM imports imp
         JOIN auction_batches b ON b.id = imp.auction_batch_id
         JOIN original_files orig ON orig.id = imp.original_file_id
+        LEFT JOIN sale_details sd ON sd.import_id = imp.id
         WHERE imp.id = $1
           AND imp.status = 'PUBLISHED'
         "#,
@@ -600,7 +602,24 @@ pub async fn find_bid_by_idempotency_key_in_tx(
     Ok(existing)
 }
 
+/// Where a bid submission came from (`bids.submission_source` and the returned file, if any).
+#[derive(Debug, Clone, Copy)]
+pub struct BidSource<'a> {
+    pub channel: &'a str,
+    pub filename: Option<&'a str>,
+    pub file_id: Option<Uuid>,
+}
+
+impl BidSource<'_> {
+    pub const WEB: BidSource<'static> = BidSource {
+        channel: "web",
+        filename: None,
+        file_id: None,
+    };
+}
+
 /// Insert a new parent bid submission header.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_bid_header_in_tx(
     tx: &mut DbTransaction<'_>,
     auction_id: Uuid,
@@ -610,6 +629,7 @@ pub async fn insert_bid_header_in_tx(
     submitted_username: &str,
     idempotency_key: Option<&str>,
     notes: Option<&str>,
+    source: BidSource<'_>,
 ) -> AppResult<(Uuid, chrono::DateTime<chrono::Utc>)> {
     let row: (Uuid, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
         r#"
@@ -621,9 +641,11 @@ pub async fn insert_bid_header_in_tx(
             submission_source,
             submitted_username,
             idempotency_key,
-            notes
+            notes,
+            source_filename,
+            source_file_id
         )
-        VALUES ($1, $2, $3, $4, 'web', $5, $6, $7)
+        VALUES ($1, $2, $3, $4, $8, $5, $6, $7, $9, $10)
         RETURNING id, submitted_at
         "#,
     )
@@ -634,6 +656,9 @@ pub async fn insert_bid_header_in_tx(
     .bind(submitted_username)
     .bind(idempotency_key)
     .bind(notes)
+    .bind(source.channel)
+    .bind(source.filename)
+    .bind(source.file_id)
     .fetch_one(&mut **tx)
     .await?;
 
@@ -884,7 +909,10 @@ pub async fn list_customer_submitted_files(
             orig.original_filename,
             imp.worksheet_name,
             bi.customer_id,
-            COALESCE(NULLIF(MAX(bi.submitted_username), ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
+            COALESCE(NULLIF(bp.short_name, ''), NULLIF(MAX(bi.submitted_username), ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
+            COALESCE(bp.is_offline, FALSE) AS is_offline,
+            (ARRAY_AGG(b.source_filename ORDER BY b.submitted_at DESC) FILTER (WHERE b.source_filename IS NOT NULL))[1] AS source_filename,
+            sd.sale_code,
             u.full_name AS customer_full_name,
             u.company_name AS customer_company_name,
             COUNT(bi.id)::BIGINT AS bid_count,
@@ -893,11 +921,14 @@ pub async fn list_customer_submitted_files(
             MAX(bi.submitted_at) AS last_submitted_at,
             COALESCE(BOOL_OR(bi.status = 'locked'), FALSE) AS has_locked_bids
         FROM bid_items bi
+        JOIN bids b ON b.id = bi.bid_id
         JOIN auction_items ai ON ai.id = bi.auction_item_id
         JOIN imports imp ON imp.id = COALESCE(bi.import_id, ai.import_id)
         JOIN original_files orig ON orig.id = imp.original_file_id
         JOIN auctions a ON a.id = bi.auction_id
         JOIN users u ON u.id = bi.customer_id
+        LEFT JOIN bidder_profiles bp ON bp.customer_id = bi.customer_id
+        LEFT JOIN sale_details sd ON sd.import_id = imp.id
         WHERE bi.status IN ('submitted', 'revised', 'locked')
         "#,
     );
@@ -925,7 +956,10 @@ pub async fn list_customer_submitted_files(
             u.username,
             u.email,
             u.full_name,
-            u.company_name
+            u.company_name,
+            bp.short_name,
+            bp.is_offline,
+            sd.sale_code
         ORDER BY MAX(bi.submitted_at) DESC, orig.original_filename ASC
         "#,
     );
@@ -1124,13 +1158,14 @@ pub async fn list_individual_customer_sheet_rows(
     Ok(rows)
 }
 
-/// Fetch customer username by `user_id` (falling back to email local-part if unset).
+/// Fetch the name a customer's files carry: short name, then username, then email local-part.
 pub async fn find_username_by_id(pool: &DbPool, user_id: Uuid) -> AppResult<Option<String>> {
     let username: Option<String> = sqlx::query_scalar(
         r#"
-        SELECT COALESCE(NULLIF(username, ''), split_part(email, '@', 1))
-        FROM users
-        WHERE id = $1
+        SELECT COALESCE(NULLIF(bp.short_name, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1))
+        FROM users u
+        LEFT JOIN bidder_profiles bp ON bp.customer_id = u.id
+        WHERE u.id = $1
         "#,
     )
     .bind(user_id)
@@ -1146,33 +1181,14 @@ pub async fn fetch_admin_auction_bid_overview(
 ) -> AppResult<AdminAuctionBidOverviewRow> {
     let row = sqlx::query_as::<_, AdminAuctionBidOverviewRow>(
         r#"
-        WITH ranked_bids AS (
-            SELECT
-                bi.id AS bid_item_id,
-                bi.auction_item_id,
-                bi.customer_id,
-                bi.amount,
-                ROW_NUMBER() OVER (
-                    PARTITION BY bi.auction_item_id
-                    ORDER BY
-                        bi.amount DESC,
-                        CASE WHEN tov.selected_bid_item_id = bi.id THEN 0 ELSE 1 END ASC,
-                        bi.submitted_at ASC,
-                        bi.id ASC
-                ) AS rn,
-                MAX(bi.amount) OVER (PARTITION BY bi.auction_item_id) AS max_amount
-            FROM bid_items bi
-            LEFT JOIN auction_item_tie_overrides tov ON tov.auction_item_id = bi.auction_item_id
-            WHERE bi.auction_id = $1
-              AND bi.status IN ('submitted', 'revised', 'locked')
-        ),
-        item_winners AS (
+        WITH item_winners AS (
             SELECT
                 auction_item_id,
                 MAX(CASE WHEN rn = 1 THEN amount END) AS winning_price,
                 COUNT(*)::BIGINT AS bid_count,
-                COUNT(*) FILTER (WHERE amount = max_amount)::BIGINT AS tied_count
-            FROM ranked_bids
+                COUNT(*) FILTER (WHERE rank_amount = max_rank_amount)::BIGINT AS tied_count
+            FROM ranked_active_bids
+            WHERE auction_id = $1
             GROUP BY auction_item_id
         )
         SELECT
@@ -1211,33 +1227,14 @@ pub async fn list_admin_bid_sheet_summaries(
 ) -> AppResult<Vec<AdminBidSheetSummaryRow>> {
     let rows = sqlx::query_as::<_, AdminBidSheetSummaryRow>(
         r#"
-        WITH ranked_bids AS (
-            SELECT
-                bi.id AS bid_item_id,
-                bi.auction_item_id,
-                bi.customer_id,
-                bi.amount,
-                ROW_NUMBER() OVER (
-                    PARTITION BY bi.auction_item_id
-                    ORDER BY
-                        bi.amount DESC,
-                        CASE WHEN tov.selected_bid_item_id = bi.id THEN 0 ELSE 1 END ASC,
-                        bi.submitted_at ASC,
-                        bi.id ASC
-                ) AS rn,
-                MAX(bi.amount) OVER (PARTITION BY bi.auction_item_id) AS max_amount
-            FROM bid_items bi
-            LEFT JOIN auction_item_tie_overrides tov ON tov.auction_item_id = bi.auction_item_id
-            WHERE bi.auction_id = $1
-              AND bi.status IN ('submitted', 'revised', 'locked')
-        ),
-        item_winners AS (
+        WITH item_winners AS (
             SELECT
                 auction_item_id,
                 MAX(CASE WHEN rn = 1 THEN amount END) AS winning_price,
                 COUNT(*)::BIGINT AS bid_count,
-                COUNT(*) FILTER (WHERE amount = max_amount)::BIGINT AS tied_count
-            FROM ranked_bids
+                COUNT(*) FILTER (WHERE rank_amount = max_rank_amount)::BIGINT AS tied_count
+            FROM ranked_active_bids
+            WHERE auction_id = $1
             GROUP BY auction_item_id
         )
         SELECT
@@ -1342,29 +1339,23 @@ fn push_admin_aggregated_filters(
 const AGGREGATED_CTE_PREFIX: &str = r#"
 WITH ranked_bids AS (
     SELECT
-        bi.id AS bid_item_id,
-        bi.auction_item_id,
-        bi.customer_id,
-        COALESCE(NULLIF(bi.submitted_username, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
-        bi.amount,
-        bi.submitted_at,
-        ROW_NUMBER() OVER (
-            PARTITION BY bi.auction_item_id
-            ORDER BY
-                bi.amount DESC,
-                CASE WHEN tov.selected_bid_item_id = bi.id THEN 0 ELSE 1 END ASC,
-                bi.submitted_at ASC,
-                bi.id ASC
-        ) AS rn,
-        MAX(bi.amount) OVER (PARTITION BY bi.auction_item_id) AS max_amount,
-        COUNT(*) OVER (PARTITION BY bi.auction_item_id) AS bid_count
-    FROM bid_items bi
-    JOIN users u ON u.id = bi.customer_id
-    LEFT JOIN auction_item_tie_overrides tov ON tov.auction_item_id = bi.auction_item_id
-    WHERE bi.auction_id = "#;
+        r.bid_item_id,
+        r.auction_item_id,
+        r.customer_id,
+        COALESCE(NULLIF(bp.short_name, ''), NULLIF(bi.submitted_username, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
+        r.amount,
+        r.rank_amount,
+        r.max_rank_amount,
+        r.submitted_at,
+        r.rn,
+        r.bid_count
+    FROM ranked_active_bids r
+    JOIN bid_items bi ON bi.id = r.bid_item_id
+    JOIN users u ON u.id = r.customer_id
+    LEFT JOIN bidder_profiles bp ON bp.customer_id = r.customer_id
+    WHERE r.auction_id = "#;
 
 const AGGREGATED_CTE_SUFFIX: &str = r#"
-      AND bi.status IN ('submitted', 'revised', 'locked')
 ),
 item_agg AS (
     SELECT
@@ -1375,7 +1366,7 @@ item_agg AS (
         MAX(CASE WHEN rn = 1 THEN amount END) AS winning_unit_price,
         MAX(CASE WHEN rn = 1 THEN submitted_at END) AS winning_submitted_at,
         MAX(bid_count)::BIGINT AS bid_count,
-        COUNT(*) FILTER (WHERE amount = max_amount)::BIGINT AS tied_bid_count,
+        COUNT(*) FILTER (WHERE rank_amount = max_rank_amount)::BIGINT AS tied_bid_count,
         MAX(CASE WHEN rn = 2 THEN amount END) AS runner_up_price
     FROM ranked_bids
     GROUP BY auction_item_id
@@ -1539,27 +1530,6 @@ pub async fn fetch_all_bid_details_for_export(
 ) -> AppResult<Vec<AdminAllBidDetailRow>> {
     let mut qb = QueryBuilder::<Postgres>::new(
         r#"
-        WITH ranked AS (
-            SELECT
-                bi.id AS bid_item_id,
-                bi.auction_item_id,
-                ROW_NUMBER() OVER (
-                    PARTITION BY bi.auction_item_id
-                    ORDER BY
-                        bi.amount DESC,
-                        CASE WHEN tov.selected_bid_item_id = bi.id THEN 0 ELSE 1 END ASC,
-                        bi.submitted_at ASC,
-                        bi.id ASC
-                ) AS rn
-            FROM bid_items bi
-            LEFT JOIN auction_item_tie_overrides tov ON tov.auction_item_id = bi.auction_item_id
-            WHERE bi.auction_id = "#,
-    );
-    qb.push_bind(auction_id);
-    qb.push(
-        r#"
-              AND bi.status IN ('submitted', 'revised', 'locked')
-        )
         SELECT
             bi.id AS bid_item_id,
             bi.auction_item_id,
@@ -1573,15 +1543,16 @@ pub async fn fetch_all_bid_details_for_export(
             ai.quantity,
             ai.raw_row_data,
             bi.customer_id,
-            COALESCE(NULLIF(bi.submitted_username, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
+            COALESCE(NULLIF(bp.short_name, ''), NULLIF(bi.submitted_username, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
             bi.amount,
             bi.status,
             bi.submitted_at,
             (r.rn = 1) AS is_highest
         FROM bid_items bi
-        JOIN ranked r ON r.bid_item_id = bi.id
+        JOIN ranked_active_bids r ON r.bid_item_id = bi.id AND r.auction_id = bi.auction_id
         JOIN auction_items ai ON ai.id = bi.auction_item_id
         JOIN users u ON u.id = bi.customer_id
+        LEFT JOIN bidder_profiles bp ON bp.customer_id = bi.customer_id
         LEFT JOIN imports imp ON imp.id = COALESCE(bi.import_id, ai.import_id)
         LEFT JOIN original_files orig ON orig.id = imp.original_file_id
         WHERE bi.auction_id = "#,
@@ -1612,26 +1583,11 @@ pub async fn list_competing_bids(
 ) -> AppResult<Vec<CompetingBidRow>> {
     let rows = sqlx::query_as::<_, CompetingBidRow>(
         r#"
-        WITH ranked AS (
-            SELECT
-                bi.id AS bid_item_id,
-                ROW_NUMBER() OVER (
-                    ORDER BY
-                        bi.amount DESC,
-                        CASE WHEN tov.selected_bid_item_id = bi.id THEN 0 ELSE 1 END ASC,
-                        bi.submitted_at ASC,
-                        bi.id ASC
-                ) AS rn
-            FROM bid_items bi
-            LEFT JOIN auction_item_tie_overrides tov ON tov.auction_item_id = bi.auction_item_id
-            WHERE bi.auction_item_id = $1
-              AND bi.status IN ('submitted', 'revised', 'locked')
-        )
         SELECT
             bi.id AS bid_item_id,
             bi.bid_id,
             bi.customer_id,
-            COALESCE(NULLIF(bi.submitted_username, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
+            COALESCE(NULLIF(bp.short_name, ''), NULLIF(bi.submitted_username, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
             u.full_name,
             u.company_name,
             bi.amount,
@@ -1644,15 +1600,17 @@ pub async fn list_competing_bids(
             ) AS revision_count,
             (r.rn = 1) AS is_current_winner,
             COALESCE(tov.selected_bid_item_id = bi.id, FALSE) AS is_tie_override,
+            r.rank_amount,
+            r.max_rank_amount,
             bi.price_warning_triggered,
             bi.price_warning_acknowledged,
             bi.price_warning_details
-        FROM bid_items bi
-        JOIN ranked r ON r.bid_item_id = bi.id
+        FROM ranked_active_bids r
+        JOIN bid_items bi ON bi.id = r.bid_item_id
         JOIN users u ON u.id = bi.customer_id
+        LEFT JOIN bidder_profiles bp ON bp.customer_id = bi.customer_id
         LEFT JOIN auction_item_tie_overrides tov ON tov.auction_item_id = bi.auction_item_id
-        WHERE bi.auction_item_id = $1
-          AND bi.status IN ('submitted', 'revised', 'locked')
+        WHERE r.auction_item_id = $1
         ORDER BY r.rn ASC
         "#,
     )
@@ -1671,6 +1629,7 @@ pub async fn upsert_tie_override_in_tx(
     selected_customer_id: Uuid,
     selected_username: &str,
     reason: Option<&str>,
+    is_forced: bool,
     overridden_by: Uuid,
 ) -> AppResult<()> {
     sqlx::query(
@@ -1682,9 +1641,10 @@ pub async fn upsert_tie_override_in_tx(
             selected_customer_id,
             selected_username,
             reason,
-            overridden_by
+            overridden_by,
+            is_forced
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (auction_item_id)
         DO UPDATE SET
             selected_bid_item_id = EXCLUDED.selected_bid_item_id,
@@ -1692,6 +1652,7 @@ pub async fn upsert_tie_override_in_tx(
             selected_username = EXCLUDED.selected_username,
             reason = EXCLUDED.reason,
             overridden_by = EXCLUDED.overridden_by,
+            is_forced = EXCLUDED.is_forced,
             updated_at = NOW()
         "#,
     )
@@ -1702,9 +1663,163 @@ pub async fn upsert_tie_override_in_tx(
     .bind(selected_username)
     .bind(reason)
     .bind(overridden_by)
+    .bind(is_forced)
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Return a listing to automatic winner selection.
+pub async fn delete_tie_override_in_tx(
+    tx: &mut DbTransaction<'_>,
+    auction_item_id: Uuid,
+) -> AppResult<()> {
+    sqlx::query("DELETE FROM auction_item_tie_overrides WHERE auction_item_id = $1")
+        .bind(auction_item_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Hand-edited Verizon prices for an auction, keyed by listing.
+pub async fn list_submission_prices(
+    pool: &DbPool,
+    auction_id: Uuid,
+) -> AppResult<Vec<(Uuid, Decimal)>> {
+    Ok(sqlx::query_as(
+        "SELECT auction_item_id, unit_price FROM auction_item_submission_prices WHERE auction_id = $1",
+    )
+    .bind(auction_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Set (`Some`) or clear (`None`) the hand-edited Verizon price for one listing.
+pub async fn set_submission_price_in_tx(
+    tx: &mut DbTransaction<'_>,
+    auction_id: Uuid,
+    auction_item_id: Uuid,
+    unit_price: Option<Decimal>,
+    updated_by: Uuid,
+) -> AppResult<()> {
+    match unit_price {
+        Some(price) => {
+            sqlx::query(
+                r#"
+                INSERT INTO auction_item_submission_prices (auction_item_id, auction_id, unit_price, updated_by)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (auction_item_id)
+                DO UPDATE SET unit_price = EXCLUDED.unit_price,
+                              updated_by = EXCLUDED.updated_by,
+                              updated_at = NOW()
+                "#,
+            )
+            .bind(auction_item_id)
+            .bind(auction_id)
+            .bind(price)
+            .bind(updated_by)
+            .execute(&mut **tx)
+            .await?;
+        }
+        None => {
+            sqlx::query("DELETE FROM auction_item_submission_prices WHERE auction_item_id = $1")
+                .bind(auction_item_id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Current winner rule and how many listings would go to a different bidder under the other rule.
+pub async fn fetch_winner_rule(pool: &DbPool, auction_id: Uuid) -> AppResult<(String, i64)> {
+    Ok(sqlx::query_as(
+        r#"
+        SELECT
+            a.winner_rule,
+            (
+                SELECT COUNT(*)::BIGINT
+                FROM (
+                    SELECT
+                        auction_item_id,
+                        (ARRAY_AGG(bid_item_id ORDER BY amount DESC, submitted_at, bid_item_id))[1] AS by_bid,
+                        (ARRAY_AGG(bid_item_id ORDER BY net_amount DESC, submitted_at, bid_item_id))[1] AS by_net
+                    FROM ranked_active_bids
+                    WHERE auction_id = $1
+                    GROUP BY auction_item_id
+                    HAVING NOT BOOL_OR(is_forced)
+                ) lots
+                WHERE by_bid <> by_net
+            )
+        FROM auctions a
+        WHERE a.id = $1
+        "#,
+    )
+    .bind(auction_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+pub async fn all_customers_exist_in_tx(
+    tx: &mut DbTransaction<'_>,
+    customer_ids: &[Uuid],
+) -> AppResult<bool> {
+    let found: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::BIGINT
+        FROM users u
+        JOIN roles r ON r.id = u.role_id
+        WHERE u.id = ANY($1) AND r.name = 'customer'
+        "#,
+    )
+    .bind(customer_ids)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(found == customer_ids.len() as i64)
+}
+
+pub async fn set_winner_rule_in_tx(
+    tx: &mut DbTransaction<'_>,
+    auction_id: Uuid,
+    winner_rule: &str,
+) -> AppResult<()> {
+    sqlx::query("UPDATE auctions SET winner_rule = $2 WHERE id = $1")
+        .bind(auction_id)
+        .bind(winner_rule)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Everyone with an active bid in the auction, so commission can be set per bidder.
+pub async fn list_auction_bidders(
+    pool: &DbPool,
+    auction_id: Uuid,
+) -> AppResult<Vec<(Uuid, String, bool)>> {
+    Ok(sqlx::query_as(
+        r#"
+        SELECT
+            u.id,
+            COALESCE(NULLIF(bp.short_name, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS label,
+            COALESCE(bp.is_offline, FALSE)
+        FROM users u
+        LEFT JOIN bidder_profiles bp ON bp.customer_id = u.id
+        WHERE EXISTS (
+            SELECT 1 FROM bid_items bi
+            WHERE bi.auction_id = $1
+              AND bi.customer_id = u.id
+              AND bi.status IN ('submitted', 'revised', 'locked')
+        )
+        OR EXISTS (
+            SELECT 1 FROM auction_bid_deductions d
+            WHERE d.auction_id = $1 AND d.customer_id = u.id
+        )
+        ORDER BY LOWER(COALESCE(NULLIF(bp.short_name, ''), NULLIF(u.username, ''), u.email))
+        "#,
+    )
+    .bind(auction_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Fetch all invisible unit price deduction rules (global + per-file) configured for an auction.
@@ -1718,6 +1833,7 @@ pub async fn list_auction_deductions(
             id,
             auction_id,
             import_id,
+            customer_id,
             deduction_amount,
             notes,
             updated_by,
@@ -1759,18 +1875,44 @@ pub async fn replace_auction_deductions_in_tx(
     auction_id: Uuid,
     global_deduction: Option<Decimal>,
     file_deductions: &[(Uuid, Decimal)],
+    customer_deductions: Option<&[(Uuid, Decimal)]>,
     notes: Option<&str>,
     updated_by: Uuid,
 ) -> AppResult<()> {
+    // Per-bidder rules survive when the caller does not mention them.
     sqlx::query(
         r#"
         DELETE FROM auction_bid_deductions
         WHERE auction_id = $1
+          AND (customer_id IS NULL OR $2)
         "#,
     )
     .bind(auction_id)
+    .bind(customer_deductions.is_some())
     .execute(&mut **tx)
     .await?;
+
+    for &(customer_id, amount) in customer_deductions.unwrap_or_default() {
+        sqlx::query(
+            r#"
+            INSERT INTO auction_bid_deductions (
+                auction_id,
+                customer_id,
+                deduction_amount,
+                notes,
+                updated_by
+            )
+            VALUES ($1, $2, $3, $4, $5)
+            "#,
+        )
+        .bind(auction_id)
+        .bind(customer_id)
+        .bind(amount)
+        .bind(notes)
+        .bind(updated_by)
+        .execute(&mut **tx)
+        .await?;
+    }
 
     if let Some(amount) = global_deduction {
         sqlx::query(

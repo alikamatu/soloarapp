@@ -16,6 +16,10 @@ pub enum ExportType {
     AggregatedHighest,
     IndividualCustomer,
     AllBidsDetail,
+    /// Aggregated winners in the `{sale}-WESS.xlsx` layout.
+    WessSubmission,
+    /// Verizon's own sheet with the final prices filled in.
+    VerizonSheet,
 }
 
 impl ExportType {
@@ -24,7 +28,17 @@ impl ExportType {
             Self::AggregatedHighest => "aggregated_highest",
             Self::IndividualCustomer => "individual_customer",
             Self::AllBidsDetail => "all_bids_detail",
+            Self::WessSubmission => "wess_submission",
+            Self::VerizonSheet => "verizon_sheet",
         }
+    }
+
+    /// Exports that hold one winner per listing, and so are kept as snapshots for award matching.
+    pub fn is_aggregated(self) -> bool {
+        matches!(
+            self,
+            Self::AggregatedHighest | Self::WessSubmission | Self::VerizonSheet
+        )
     }
 }
 
@@ -42,6 +56,8 @@ impl FromStr for ExportType {
             "aggregated_highest" => Ok(Self::AggregatedHighest),
             "individual_customer" => Ok(Self::IndividualCustomer),
             "all_bids_detail" => Ok(Self::AllBidsDetail),
+            "wess_submission" => Ok(Self::WessSubmission),
+            "verizon_sheet" => Ok(Self::VerizonSheet),
             other => Err(format!("invalid export type '{other}'")),
         }
     }

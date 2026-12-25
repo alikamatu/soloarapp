@@ -4,21 +4,22 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use uuid::Uuid;
 
-use crate::api::extractors::{ApiPath, ApiQuery};
+use crate::api::extractors::{ApiJson, ApiPath, ApiQuery};
 use crate::api::response::{ok, paginated};
 use crate::api::AppState;
 use crate::modules::auth::{AuthenticatedUser, ClientContext, RequireAdmin, RequireCustomer};
 use crate::modules::imports::dto::DownloadFilePayload;
+use crate::shared::response::MessageResponse;
 use crate::shared::{ApiResponse, AppError, AppResult, FieldError, PaginatedResponse};
 
 use super::dto::{
-    AuctionResultResponse, CustomerWinnerSummaryResponse, DownloadWinnersQuery, ListResultsQuery,
-    MatchVerizonWonResponse,
+    AuctionResultResponse, AwardInvoiceResponse, CustomerWinnerSummaryResponse,
+    DownloadWinnersQuery, EditOutcomeRequest, ListResultsQuery, MatchVerizonWonResponse,
 };
 use super::history::{
     self, CustomerHistoryQuery, CustomerHistoryResponse, DownloadCustomerHistoryQuery,
 };
-use super::service;
+use super::{invoices, service};
 
 fn download_response(payload: DownloadFilePayload) -> AppResult<Response> {
     let safe_disposition = format!(
@@ -243,4 +244,93 @@ pub async fn download_my_history(
 ) -> AppResult<Response> {
     let payload = history::download_customer_history(&state, &ctx, &customer, query).await?;
     download_response(payload)
+}
+
+/// Correct one listing's result.
+#[utoipa::path(
+    put,
+    path = "/api/v1/results/{result_id}/outcome",
+    tag = "results",
+    params(("result_id" = Uuid, Path, description = "Current result ID")),
+    request_body = EditOutcomeRequest,
+    responses((status = 200, description = "Result corrected", body = MessageResponse))
+)]
+pub async fn edit_outcome(
+    State(state): State<AppState>,
+    RequireAdmin(admin): RequireAdmin,
+    ctx: ClientContext,
+    ApiPath(result_id): ApiPath<Uuid>,
+    ApiJson(payload): ApiJson<EditOutcomeRequest>,
+) -> AppResult<ApiResponse<MessageResponse>> {
+    service::edit_outcome(&state, &ctx, &admin, result_id, payload).await?;
+    Ok(ok(MessageResponse::new("Result updated")))
+}
+
+/// Award Invoices for every winner in an auction.
+#[utoipa::path(
+    get,
+    path = "/api/v1/results/auctions/{auction_id}/invoices",
+    tag = "results",
+    params(("auction_id" = Uuid, Path, description = "Auction ID")),
+    responses((status = 200, description = "Award Invoices", body = [AwardInvoiceResponse]))
+)]
+pub async fn list_auction_invoices(
+    State(state): State<AppState>,
+    RequireAdmin(admin): RequireAdmin,
+    ApiPath(auction_id): ApiPath<Uuid>,
+) -> AppResult<ApiResponse<Vec<AwardInvoiceResponse>>> {
+    Ok(ok(invoices::list_for_auction(&state, &admin, auction_id).await?))
+}
+
+/// Download one winner's Award Invoice.
+#[utoipa::path(
+    get,
+    path = "/api/v1/results/invoices/{import_id}/{customer_id}/download",
+    tag = "results",
+    params(
+        ("import_id" = Uuid, Path, description = "Bid sheet Import ID"),
+        ("customer_id" = Uuid, Path, description = "Customer ID")
+    ),
+    responses((status = 200, description = "Award Invoice workbook"))
+)]
+pub async fn download_invoice(
+    State(state): State<AppState>,
+    RequireAdmin(admin): RequireAdmin,
+    ctx: ClientContext,
+    ApiPath((import_id, customer_id)): ApiPath<(Uuid, Uuid)>,
+) -> AppResult<Response> {
+    download_response(invoices::download(&state, &ctx, &admin, import_id, customer_id).await?)
+}
+
+/// The signed-in customer's own Award Invoices.
+#[utoipa::path(
+    get,
+    path = "/api/v1/results/my-invoices",
+    tag = "results",
+    responses((status = 200, description = "Award Invoices", body = [AwardInvoiceResponse]))
+)]
+pub async fn list_my_invoices(
+    State(state): State<AppState>,
+    RequireCustomer(customer): RequireCustomer,
+) -> AppResult<ApiResponse<Vec<AwardInvoiceResponse>>> {
+    Ok(ok(invoices::list_for_customer(&state, &customer).await?))
+}
+
+/// Download the signed-in customer's own Award Invoice for one sale.
+#[utoipa::path(
+    get,
+    path = "/api/v1/results/my-invoices/{import_id}/download",
+    tag = "results",
+    params(("import_id" = Uuid, Path, description = "Bid sheet Import ID")),
+    responses((status = 200, description = "Award Invoice workbook"))
+)]
+pub async fn download_my_invoice(
+    State(state): State<AppState>,
+    RequireCustomer(customer): RequireCustomer,
+    ctx: ClientContext,
+    ApiPath(import_id): ApiPath<Uuid>,
+) -> AppResult<Response> {
+    download_response(
+        invoices::download(&state, &ctx, &customer, import_id, customer.user_id).await?,
+    )
 }

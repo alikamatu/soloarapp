@@ -73,6 +73,10 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/admin/bid-items/{auction_item_id}/tie-override",
-            put(handler::set_tie_override),
+            put(handler::set_tie_override).delete(handler::clear_tie_override),
+        )
+        .route(
+            "/admin/bid-items/{auction_item_id}/submission-price",
+            put(handler::set_submission_price),
         )
 }

@@ -20,6 +20,7 @@ import type {
   ImportCustomerPricesResult,
   MyBidItem,
   SaveDraftsResult,
+  WinnerRule,
 } from "@/types/domain";
 
 export type CustomerBidFilter =
@@ -244,11 +245,22 @@ export const biddingApi = {
 
   setTieOverride: (
     auctionItemId: string,
-    payload: { selected_bid_item_id: string; reason?: string },
+    payload: { selected_bid_item_id: string; reason?: string; force?: boolean },
   ) =>
     api.put<ApiResponse<CompetingBid[]>>(
       `/admin/bid-items/${auctionItemId}/tie-override`,
       payload,
+    ),
+
+  clearWinnerOverride: (auctionItemId: string) =>
+    api.delete<ApiResponse<CompetingBid[]>>(
+      `/admin/bid-items/${auctionItemId}/tie-override`,
+    ),
+
+  setSubmissionPrice: (auctionItemId: string, unitPrice: string | null) =>
+    api.put<ApiResponse<unknown>>(
+      `/admin/bid-items/${auctionItemId}/submission-price`,
+      { unit_price: unitPrice },
     ),
 
   getAuctionDeductions: (auctionId: string, signal?: AbortSignal) =>
@@ -262,6 +274,11 @@ export const biddingApi = {
     payload: {
       global_deduction: string | null;
       file_deductions: { import_id: string; deduction_amount: string | null }[];
+      customer_deductions?: {
+        customer_id: string;
+        deduction_amount: string | null;
+      }[];
+      winner_rule?: WinnerRule;
       notes?: string;
     },
   ) =>

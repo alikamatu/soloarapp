@@ -179,7 +179,7 @@ fn offer_price_validation_and_filename_helpers_work_cleanly() {
     assert_eq!(original_filename_stem("122126-4I.xlsx"), "122126-4I");
     assert_eq!(
         build_customer_bid_filename("122126-4I.xlsx", "alex_buyer", "xlsx"),
-        "122126-4I_alex_buyer.xlsx"
+        "alex_buyer 122126-4I.xlsx"
     );
     assert_eq!(
         resolve_export_filename(
@@ -558,22 +558,7 @@ async fn end_to_end_verizon_bidding_aggregation_export_snapshot_and_won_matching
         assert_eq!(conf.status(), StatusCode::OK);
     }
 
-    // Publish batch and auction
-    let pub_batch = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri(format!("/api/v1/auctions/{auction_id}/batches/{batch_id}/publish"))
-                .header(header::COOKIE, &admin_cookie)
-                .header("X-CSRF-Token", &admin_csrf)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(pub_batch.status(), StatusCode::OK);
-
+    // Publishing the auction also publishes its batch
     let pub_auc = app
         .clone()
         .oneshot(

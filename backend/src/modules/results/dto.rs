@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -24,6 +24,8 @@ pub struct MatchedWonRowSummary {
     pub extended_total: Option<String>,
     pub margin_total: Option<String>,
     pub price_mismatch: bool,
+    /// `won`, `lost` (Verizon awarded a higher price), or `pending` (needs a decision).
+    pub outcome: OutcomeStatus,
 }
 
 /// Unmatched row from Verizon's uploaded Won-Bids spreadsheet.
@@ -57,8 +59,16 @@ pub struct MatchVerizonWonResponse {
     pub uploaded_filename: String,
     pub source_file_id: Uuid,
     pub total_uploaded_rows: usize,
+    /// Listings awarded at the exact price we submitted.
     pub matched_won_count: usize,
+    /// Listings awarded above our price.
+    pub lost_count: usize,
+    /// Listings we bid on that are missing from the award file.
+    pub not_awarded_count: usize,
+    /// Listings awarded below our price, left for the admin to decide.
+    pub review_count: usize,
     pub unmatched_count: usize,
+    /// Listings in the file that nobody bid on.
     pub no_winner_count: usize,
     pub price_mismatch_count: usize,
     pub total_won_value: String,
@@ -122,4 +132,31 @@ pub struct DownloadWinnersQuery {
     pub customer_id: Option<Uuid>,
     /// `"customer"` (clean restored customer price only, deduction hidden) or `"internal"` (includes Verizon cost + deduction + margin).
     pub mode: Option<String>,
+}
+
+/// Admin correction of one listing's result.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct EditOutcomeRequest {
+    /// `won` or `lost`.
+    pub outcome_status: OutcomeStatus,
+    /// Price the bidder pays; defaults to their own bid.
+    pub unit_price: Option<String>,
+    /// Units awarded; defaults to the units already recorded.
+    pub quantity: Option<i32>,
+}
+
+/// One bidder's awarded lots on one sale.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AwardInvoiceResponse {
+    pub import_id: Uuid,
+    pub customer_id: Uuid,
+    pub bidder: String,
+    pub bill_to_name: String,
+    pub sale_code: String,
+    pub lot_number: Option<String>,
+    pub award_date: NaiveDate,
+    pub filename: String,
+    pub line_count: usize,
+    pub total_units: i64,
+    pub total_amount: String,
 }

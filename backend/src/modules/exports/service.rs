@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
@@ -10,9 +10,12 @@ use crate::config::database;
 use crate::modules::audit::{actions, service as audit_service, AuditEvent};
 use crate::modules::auth::service::sanitize_text;
 use crate::modules::auth::{AuthenticatedUser, ClientContext};
+use crate::modules::bidders::{naming, repository as bidders_repo};
+use crate::modules::bidding::model::AdminAggregatedBidRow;
 use crate::modules::bidding::repository as bidding_repo;
 use crate::modules::bidding::service::{
     build_customer_bid_filename, format_money, load_auction_deduction_map, original_filename_stem,
+    AuctionDeductionMap,
 };
 use crate::modules::imports::dto::DownloadFilePayload;
 use crate::modules::imports::model::ColumnMapping;
@@ -33,6 +36,9 @@ use super::model::{
     HighestBidSnapshotDraft, HighestBidSnapshotRow,
 };
 use super::repository;
+use super::workbooks::{
+    bid_sheet_table, is_bid_sheet_column, wess_table, LotFacts, Table, WessLine, WESS_COLUMNS,
+};
 
 const COMPUTED_AGGREGATED_COLUMNS: &[&str] = &[
     "Username",
@@ -308,7 +314,15 @@ pub async fn list_available_export_columns(
         ExportType::AggregatedHighest => COMPUTED_AGGREGATED_COLUMNS,
         ExportType::IndividualCustomer => COMPUTED_INDIVIDUAL_COLUMNS,
         ExportType::AllBidsDetail => COMPUTED_ALL_BIDS_COLUMNS,
+        ExportType::WessSubmission | ExportType::VerizonSheet => &[],
     };
+    match export_type {
+        ExportType::WessSubmission => {
+            original_headers = WESS_COLUMNS.iter().map(|c| c.to_string()).collect();
+        }
+        ExportType::VerizonSheet => original_headers.retain(|h| is_bid_sheet_column(h)),
+        _ => {}
+    }
 
     let mut columns: Vec<ExportColumnDescriptor> = original_headers
         .iter()
@@ -338,6 +352,141 @@ pub async fn list_available_export_columns(
     })
 }
 
+/// Permanent record of who won each listing and at what price, kept for matching Verizon's awards.
+fn snapshot_drafts(
+    rows: &[AdminAggregatedBidRow],
+    deductions: &AuctionDeductionMap,
+) -> Vec<HighestBidSnapshotDraft> {
+    rows.iter()
+        .map(|row| {
+            let qty = Decimal::from(row.quantity);
+            let outcome = row
+                .winning_unit_price
+                .map(|price| deductions.resolve(row.into(), price));
+            HighestBidSnapshotDraft {
+                auction_id: row.auction_id,
+                import_id: row.import_id,
+                auction_item_id: row.auction_item_id,
+                source_item_id: row.source_item_id.clone(),
+                original_filename: row.original_filename.clone(),
+                worksheet_name: row.worksheet_name.clone(),
+                quantity: row.quantity,
+                winning_bid_item_id: row.winning_bid_item_id,
+                winning_customer_id: row.winning_customer_id,
+                winning_username: row.winning_username.clone(),
+                winning_unit_price: row.winning_unit_price,
+                extended_total: row.winning_unit_price.map(|p| (p * qty).round_dp(2)),
+                deduction_amount: outcome.as_ref().map_or(Decimal::ZERO, |o| o.applied_deduction),
+                deduction_scope: outcome.as_ref().map_or("none", |o| o.scope).to_string(),
+                adjusted_unit_price: outcome.as_ref().map(|o| o.adjusted_unit_price),
+                adjusted_extended_total: outcome
+                    .as_ref()
+                    .map(|o| (o.adjusted_unit_price * qty).round_dp(2)),
+                bid_count: i32::try_from(row.bid_count).unwrap_or(i32::MAX),
+                runner_up_price: row.runner_up_price,
+                has_tie: row.tied_bid_count > 1,
+                row_snapshot: row.raw_row_data.clone(),
+            }
+        })
+        .collect()
+}
+
+/// `(total submitted value, listings with bids, tied listings)`
+fn snapshot_totals(drafts: &[HighestBidSnapshotDraft]) -> (Decimal, usize, usize) {
+    (
+        drafts.iter().filter_map(|d| d.adjusted_extended_total).sum(),
+        drafts.iter().filter(|d| d.winning_unit_price.is_some()).count(),
+        drafts.iter().filter(|d| d.has_tie).count(),
+    )
+}
+
+/// Build the file sent to Verizon for one sale, in the WESS layout or Verizon's own sheet layout.
+async fn submission_table(
+    state: &AppState,
+    export_type: ExportType,
+    import_id: Uuid,
+    sale_code: &str,
+    rows: &[AdminAggregatedBidRow],
+    deductions: &AuctionDeductionMap,
+    excluded_columns: &[String],
+) -> AppResult<Table> {
+    let final_price = |row: &AdminAggregatedBidRow| {
+        row.winning_unit_price
+            .map(|price| deductions.resolve(row.into(), price).adjusted_unit_price)
+    };
+    let table = if export_type == ExportType::WessSubmission {
+        let sources: HashMap<Uuid, String> = bidders_repo::list_bid_sources(&state.db, import_id)
+            .await?
+            .into_iter()
+            .map(|s| {
+                let file = s.source_filename.unwrap_or_else(|| {
+                    naming::bidder_sheet_filename(&s.bidder, sale_code, "xlsx")
+                });
+                (s.bid_item_id, file)
+            })
+            .collect();
+        // Listings nobody bid on carry the first sheet's name, as in the WESS files used today.
+        let first_sheet = sources
+            .values()
+            .min_by_key(|name| name.to_lowercase())
+            .cloned()
+            .unwrap_or_default();
+        let lines: Vec<WessLine> = rows
+            .iter()
+            .map(|row| WessLine {
+                lot: LotFacts::from_row(
+                    &row.source_item_id,
+                    row.quantity,
+                    &row.raw_row_data,
+                    None,
+                    None,
+                    None,
+                ),
+                unit_price: final_price(row),
+                sales_customer: row
+                    .winning_bid_item_id
+                    .and_then(|id| sources.get(&id))
+                    .unwrap_or(&first_sheet)
+                    .clone(),
+            })
+            .collect();
+        wess_table(&lines, excluded_columns)
+    } else {
+        let (headers, mapping) = rows
+            .first()
+            .map(|r| {
+                (
+                    json_value_to_string_vec(&r.working_headers),
+                    serde_json::from_value::<ColumnMapping>(r.column_mapping.clone())
+                        .unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default();
+        let table_rows: Vec<_> = rows
+            .iter()
+            .map(|row| (json_value_to_cell_map(&row.raw_row_data), final_price(row)))
+            .collect();
+        bid_sheet_table(
+            sale_code,
+            &filter_excluded_columns(&headers, excluded_columns),
+            mapping.source_item_id.as_deref().unwrap_or("Listing Id"),
+            mapping.effective_offer_price_column(),
+            &table_rows,
+        )
+    };
+    if table.headers.is_empty() {
+        return Err(AppError::validation_fields(
+            "At least one column must remain included in the export",
+            vec![FieldError::with_code(
+                "excluded_columns",
+                "NO_COLUMNS_LEFT",
+                "Include at least one column",
+            )],
+        ));
+    }
+    Ok(table)
+}
+
 /// Generate a custom `.xlsx` or `.csv` export with admin-selected `except columns` and custom name,
 /// store immutable bytes in `FileStorage`, and atomically record permanent `highest_bid_snapshots`.
 pub async fn create_export(
@@ -353,20 +502,25 @@ pub async fn create_export(
     let saved_prefs = get_export_settings(state, admin).await?;
 
     let format = payload.format.unwrap_or(saved_prefs.default_format);
-    let excluded_columns = sanitize_column_list(
-        payload
-            .excluded_columns
-            .as_deref()
-            .unwrap_or(&saved_prefs.excluded_columns),
+    // Submission files have a fixed layout, so saved report preferences never change them.
+    let is_submission = matches!(
+        payload.export_type,
+        ExportType::WessSubmission | ExportType::VerizonSheet
     );
+    let excluded_columns = sanitize_column_list(match payload.excluded_columns.as_deref() {
+        Some(columns) => columns,
+        None if is_submission => &[],
+        None => &saved_prefs.excluded_columns,
+    });
     let include_unbid_rows = payload
         .include_unbid_rows
-        .unwrap_or(saved_prefs.include_unbid_rows);
+        .unwrap_or(is_submission || saved_prefs.include_unbid_rows);
     let multi_sheet = payload
         .multi_sheet
         .unwrap_or(saved_prefs.multi_sheet_default)
         && format == ExportFileFormat::Xlsx
-        && payload.import_id.is_none();
+        && payload.import_id.is_none()
+        && !is_submission;
 
     let auction_code = auction
         .reference_code
@@ -385,11 +539,11 @@ pub async fn create_export(
         HashSet::from(["Quantity".to_string(), "Bid Count".to_string()]);
 
     let apply_deductions = payload.apply_deductions.unwrap_or(true);
-    let deduction_map = if payload.export_type == ExportType::AggregatedHighest && apply_deductions
+    let deduction_map = if payload.export_type.is_aggregated() && apply_deductions
     {
         load_auction_deduction_map(state, payload.auction_id).await?
     } else {
-        crate::modules::bidding::service::AuctionDeductionMap::default()
+        AuctionDeductionMap::default()
     };
 
     let mut export_batch_id: Option<Uuid> = None;
@@ -401,6 +555,7 @@ pub async fn create_export(
     let mut highest_total_value = Decimal::ZERO;
     let mut listings_with_bids_count = 0_usize;
     let mut tied_listings_count = 0_usize;
+    let mut submission: Option<(Table, String)> = None;
 
     let sheets_payload: Vec<ExportSheetPayload> = match payload.export_type {
         ExportType::AggregatedHighest => {
@@ -432,55 +587,9 @@ pub async fn create_export(
                 .await?
             };
 
-            for row in &snapshot_source_rows {
-                let qty = Decimal::from(row.quantity);
-                let ext_total = row
-                    .winning_unit_price
-                    .map(|p| (p * qty).round_dp(2));
-
-                let (deduction_amt, deduction_scope, adjusted_unit, adjusted_ext) =
-                    if let Some(unit_price) = row.winning_unit_price {
-                        let outcome = deduction_map.resolve(row.import_id, unit_price);
-                        let adj_ext = (outcome.adjusted_unit_price * qty).round_dp(2);
-                        highest_total_value += adj_ext;
-                        listings_with_bids_count += 1;
-                        (
-                            outcome.applied_deduction,
-                            outcome.scope.to_string(),
-                            Some(outcome.adjusted_unit_price),
-                            Some(adj_ext),
-                        )
-                    } else {
-                        (Decimal::ZERO, "none".to_string(), None, None)
-                    };
-
-                if row.tied_bid_count > 1 {
-                    tied_listings_count += 1;
-                }
-
-                snapshots_to_persist.push(HighestBidSnapshotDraft {
-                    auction_id: row.auction_id,
-                    import_id: row.import_id,
-                    auction_item_id: row.auction_item_id,
-                    source_item_id: row.source_item_id.clone(),
-                    original_filename: row.original_filename.clone(),
-                    worksheet_name: row.worksheet_name.clone(),
-                    quantity: row.quantity,
-                    winning_bid_item_id: row.winning_bid_item_id,
-                    winning_customer_id: row.winning_customer_id,
-                    winning_username: row.winning_username.clone(),
-                    winning_unit_price: row.winning_unit_price,
-                    extended_total: ext_total,
-                    deduction_amount: deduction_amt,
-                    deduction_scope,
-                    adjusted_unit_price: adjusted_unit,
-                    adjusted_extended_total: adjusted_ext,
-                    bid_count: i32::try_from(row.bid_count).unwrap_or(i32::MAX),
-                    runner_up_price: row.runner_up_price,
-                    has_tie: row.tied_bid_count > 1,
-                    row_snapshot: row.raw_row_data.clone(),
-                });
-            }
+            snapshots_to_persist = snapshot_drafts(&snapshot_source_rows, &deduction_map);
+            (highest_total_value, listings_with_bids_count, tied_listings_count) =
+                snapshot_totals(&snapshots_to_persist);
 
             // Group rows by source Verizon file when multi-sheet is active
             if multi_sheet {
@@ -534,7 +643,7 @@ pub async fn create_export(
                         let mut cells = json_value_to_cell_map(&row.raw_row_data);
                         if let Some(price) = row.winning_unit_price {
                             let qty = Decimal::from(row.quantity);
-                            let outcome = deduction_map.resolve(row.import_id, price);
+                            let outcome = deduction_map.resolve(row.into(), price);
                             cells.insert(
                                 offer_col.clone(),
                                 format_money(outcome.adjusted_unit_price),
@@ -675,7 +784,7 @@ pub async fn create_export(
                     let mut cells = json_value_to_cell_map(&row.raw_row_data);
                     if let Some(price) = row.winning_unit_price {
                         let qty = Decimal::from(row.quantity);
-                        let outcome = deduction_map.resolve(row.import_id, price);
+                        let outcome = deduction_map.resolve(row.into(), price);
                         cells.insert(
                             offer_col.clone(),
                             format_money(outcome.adjusted_unit_price),
@@ -763,6 +872,58 @@ pub async fn create_export(
                     integer_columns: integer_cols.clone(),
                 }]
             }
+        }
+        ExportType::WessSubmission | ExportType::VerizonSheet => {
+            let import_id = payload.import_id.ok_or_else(|| {
+                AppError::validation_fields(
+                    "Choose one sale to submit",
+                    vec![FieldError::with_code(
+                        "import_id",
+                        "IMPORT_REQUIRED",
+                        "Verizon receives one file per sale",
+                    )],
+                )
+            })?;
+            let meta = bidding_repo::find_bid_sheet_meta(&state.db, import_id)
+                .await?
+                .filter(|m| m.auction_id == payload.auction_id)
+                .ok_or_else(|| AppError::not_found("Bid sheet was not found"))?;
+            export_batch_id = Some(meta.auction_batch_id);
+            let sale_code = meta.sale_code();
+            original_stem = sale_code.clone();
+
+            let rows = bidding_repo::fetch_all_aggregated_bids_for_export(
+                &state.db,
+                payload.auction_id,
+                Some(import_id),
+                true,
+            )
+            .await?;
+            snapshots_to_persist = snapshot_drafts(&rows, &deduction_map);
+            (highest_total_value, listings_with_bids_count, tied_listings_count) =
+                snapshot_totals(&snapshots_to_persist);
+            let visible: Vec<AdminAggregatedBidRow> = rows
+                .into_iter()
+                .filter(|r| include_unbid_rows || r.winning_unit_price.is_some())
+                .collect();
+            let table = submission_table(
+                state,
+                payload.export_type,
+                import_id,
+                &sale_code,
+                &visible,
+                &deduction_map,
+                &excluded_columns,
+            )
+            .await?;
+            final_included_columns = table.headers.clone();
+            total_row_count = table.rows.len();
+            let stem = match payload.export_type {
+                ExportType::WessSubmission => naming::wess_stem(&sale_code),
+                _ => sale_code,
+            };
+            submission = Some((table, stem));
+            Vec::new()
         }
         ExportType::IndividualCustomer => {
             let import_id = payload.import_id.ok_or_else(|| {
@@ -970,7 +1131,16 @@ pub async fn create_export(
     };
 
     // Resolve final download filename
-    let resolved_filename = if payload.export_type == ExportType::IndividualCustomer
+    let resolved_filename = if let Some((_, stem)) = &submission {
+        resolve_export_filename(
+            payload.filename.as_deref(),
+            stem,
+            &original_stem,
+            &auction_code,
+            None,
+            format,
+        )
+    } else if payload.export_type == ExportType::IndividualCustomer
         && payload
             .filename
             .as_deref()
@@ -996,9 +1166,12 @@ pub async fn create_export(
 
     // Render file bytes on blocking thread pool
     let render_sheets = sheets_payload.clone();
-    let file_bytes = tokio::task::spawn_blocking(move || match format {
-        ExportFileFormat::Xlsx => generate_xlsx_workbook(&render_sheets),
-        ExportFileFormat::Csv => {
+    let sheet_count = sheets_payload.len() + usize::from(submission.is_some());
+    let file_bytes = tokio::task::spawn_blocking(move || match (format, submission) {
+        (ExportFileFormat::Xlsx, Some((table, _))) => table.to_xlsx(),
+        (ExportFileFormat::Csv, Some((table, _))) => table.to_csv(),
+        (ExportFileFormat::Xlsx, None) => generate_xlsx_workbook(&render_sheets),
+        (ExportFileFormat::Csv, None) => {
             if let Some(first) = render_sheets.first() {
                 generate_csv_bytes(&first.headers, &first.rows)
             } else {
@@ -1026,7 +1199,7 @@ pub async fn create_export(
         "listings_with_bids": listings_with_bids_count,
         "tied_listings": tied_listings_count,
         "total_value": format_money(highest_total_value),
-        "sheet_count": sheets_payload.len(),
+        "sheet_count": sheet_count,
         "snapshot_rows": snapshots_to_persist.len(),
     });
 

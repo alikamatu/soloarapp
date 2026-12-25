@@ -212,9 +212,9 @@ pub async fn get_admin_dashboard_analytics(
         won_results AS (
             SELECT
                 ar.id,
-                COALESCE(ar.final_price, ar.winning_bid_amount, 0) * ai.quantity AS customer_ext,
-                COALESCE(ar.verizon_award_price, ar.final_price, ar.winning_bid_amount, 0) * ai.quantity AS vz_ext,
-                COALESCE(ar.applied_deduction, 0) * ai.quantity AS margin_ext
+                COALESCE(ar.final_price, ar.winning_bid_amount, 0) * COALESCE(ar.awarded_quantity, ai.quantity) AS customer_ext,
+                COALESCE(ar.verizon_award_price, ar.final_price, ar.winning_bid_amount, 0) * COALESCE(ar.awarded_quantity, ai.quantity) AS vz_ext,
+                COALESCE(ar.applied_deduction, 0) * COALESCE(ar.awarded_quantity, ai.quantity) AS margin_ext
             FROM auction_results ar
             JOIN auction_items ai ON ai.id = ar.auction_item_id
             WHERE ar.is_current = TRUE
@@ -290,8 +290,8 @@ pub async fn get_admin_dashboard_analytics(
         auction_wins AS (
             SELECT
                 ar.auction_id,
-                COALESCE(SUM(COALESCE(ar.final_price, ar.winning_bid_amount, 0) * ai.quantity), 0)::NUMERIC(16, 2) AS won_customer_value,
-                COALESCE(SUM(COALESCE(ar.applied_deduction, 0) * ai.quantity), 0)::NUMERIC(16, 2) AS realized_margin
+                COALESCE(SUM(COALESCE(ar.final_price, ar.winning_bid_amount, 0) * COALESCE(ar.awarded_quantity, ai.quantity)), 0)::NUMERIC(16, 2) AS won_customer_value,
+                COALESCE(SUM(COALESCE(ar.applied_deduction, 0) * COALESCE(ar.awarded_quantity, ai.quantity)), 0)::NUMERIC(16, 2) AS realized_margin
             FROM auction_results ar
             JOIN auction_items ai ON ai.id = ar.auction_item_id
             WHERE ar.is_current = TRUE
@@ -338,7 +338,7 @@ pub async fn get_admin_dashboard_analytics(
             SELECT
                 ar.winning_customer_id AS customer_id,
                 COUNT(ar.id)::BIGINT AS won_lots,
-                COALESCE(SUM(COALESCE(ar.final_price, ar.winning_bid_amount, 0) * ai.quantity), 0)::NUMERIC(16, 2) AS total_won_value
+                COALESCE(SUM(COALESCE(ar.final_price, ar.winning_bid_amount, 0) * COALESCE(ar.awarded_quantity, ai.quantity)), 0)::NUMERIC(16, 2) AS total_won_value
             FROM auction_results ar
             JOIN auction_items ai ON ai.id = ar.auction_item_id
             WHERE ar.is_current = TRUE
@@ -349,7 +349,7 @@ pub async fn get_admin_dashboard_analytics(
         )
         SELECT
             u.id AS customer_id,
-            COALESCE(NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
+            COALESCE(NULLIF(bp.short_name, ''), NULLIF(u.username, ''), split_part(u.email, '@', 1)) AS username,
             u.full_name,
             u.company_name,
             COALESCE(cb.bids_placed, 0) AS bids_placed,
@@ -358,6 +358,7 @@ pub async fn get_admin_dashboard_analytics(
             COALESCE(cw.total_won_value, 0)::NUMERIC(16, 2) AS total_won_value
         FROM users u
         JOIN roles r ON r.id = u.role_id AND r.name = 'customer'
+        LEFT JOIN bidder_profiles bp ON bp.customer_id = u.id
         LEFT JOIN cust_bids cb ON cb.customer_id = u.id
         LEFT JOIN cust_wins cw ON cw.customer_id = u.id
         WHERE COALESCE(cb.bids_placed, 0) > 0 OR COALESCE(cw.won_lots, 0) > 0

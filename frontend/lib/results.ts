@@ -7,6 +7,7 @@ import type {
 } from "@/types/api";
 import type {
   AuctionResultRecord,
+  AwardInvoice,
   CustomerBidOutcome,
   CustomerHistoryResponse,
   CustomerWinnerSummary,
@@ -81,6 +82,39 @@ export const resultsApi = {
         customer_id: customerId || undefined,
         mode: mode || undefined,
       },
+    ),
+
+  editOutcome: (
+    resultId: string,
+    payload: {
+      outcome_status: "won" | "lost";
+      unit_price?: string;
+      quantity?: number;
+    },
+  ) => api.put<ApiResponse<unknown>>(`/results/${resultId}/outcome`, payload),
+
+  listInvoices: (auctionId: string, signal?: AbortSignal) =>
+    api.get<ApiResponse<AwardInvoice[]>>(
+      `/results/auctions/${auctionId}/invoices`,
+      { signal, cache: "no-store" },
+    ),
+
+  downloadInvoice: (invoice: AwardInvoice) =>
+    triggerAuthenticatedDownload(
+      `/results/invoices/${invoice.import_id}/${invoice.customer_id}/download`,
+      invoice.filename,
+    ),
+
+  listMyInvoices: (signal?: AbortSignal) =>
+    api.get<ApiResponse<AwardInvoice[]>>("/results/my-invoices", {
+      signal,
+      cache: "no-store",
+    }),
+
+  downloadMyInvoice: (invoice: AwardInvoice) =>
+    triggerAuthenticatedDownload(
+      `/results/my-invoices/${invoice.import_id}/download`,
+      invoice.filename,
     ),
 
   getMyHistory: (query: CustomerHistoryQuery = {}, signal?: AbortSignal) =>
